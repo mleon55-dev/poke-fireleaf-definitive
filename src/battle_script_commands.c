@@ -3338,7 +3338,7 @@ static void Cmd_getexp(void)
                     gBattleMons[2].defense = GetMonData(&gPlayerParty[gBattleStruct->expGetterMonId], MON_DATA_DEF);
                     gBattleMons[2].speed = GetMonData(&gPlayerParty[gBattleStruct->expGetterMonId], MON_DATA_SPEED);
                     // Speed is duplicated again, but Special Defense is missing.
-#if defined(BUGFIX) || defined(EARTHBROWN)
+#if defined(BUGFIX) || defined(FIRELEAF_DEFINITIVE)
                     gBattleMons[2].spDefense = GetMonData(&gPlayerParty[gBattleStruct->expGetterMonId], MON_DATA_SPDEF);
 #else
                     gBattleMons[2].speed = GetMonData(&gPlayerParty[gBattleStruct->expGetterMonId], MON_DATA_SPEED);
@@ -4130,7 +4130,7 @@ static void Cmd_moveend(void)
             gBattleScripting.moveendState++;
             break;
         case MOVEEND_IMMUNITY_ABILITIES: // status immunities
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
             // A contact Ability leaves its status in MOVE_EFFECT_BYTE. The next hit of a
             // multi-hit move overwrites it, but after the last hit seteffectwithchance
             // would read it and could give it to the target. Put back the move's own effect.
@@ -5015,7 +5015,7 @@ static void Cmd_switchineffects(void)
         //gDisableStructs[gActiveBattler].truantSwitchInHack = 0; // In pokeemerald, otherwise unused.
 
         if (!AbilityBattleEffects(ABILITYEFFECT_ON_SWITCHIN, gActiveBattler, 0, 0, 0)
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
             && !TryCureStatusInScript() // this command runs again after the cure
 #endif
             && !ItemBattleEffects(ITEMEFFECT_ON_SWITCH_IN, gActiveBattler, FALSE))
@@ -9374,7 +9374,7 @@ static void Cmd_setweatherballtype(void)
     gBattlescriptCurrInstr++;
 }
 
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
 // Knock Off empties a battler's item only for the battle: the party Pokemon still
 // holds its Mail, and Recycle would write over it and strand the Mail record.
 // Link battles keep retail results, and the party is restored after them.
@@ -9393,7 +9393,7 @@ static void Cmd_tryrecycleitem(void)
     gActiveBattler = gBattlerAttacker;
     usedHeldItem = &gBattleStruct->usedHeldItems[gActiveBattler];
     if (*usedHeldItem != ITEM_NONE && gBattleMons[gActiveBattler].item == ITEM_NONE
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
         && !WouldRecycleOverMail(gActiveBattler)
 #endif
         )

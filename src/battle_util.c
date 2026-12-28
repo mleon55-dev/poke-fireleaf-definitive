@@ -1141,7 +1141,7 @@ bool8 HandleWishPerishSongOnTurnEnd(void)
 
 #define FAINTED_ACTIONS_MAX_CASE 7
 
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
 // Retail checks status-curing Abilities only as a move ends, so a Pokemon that
 // enters with a status they cure keeps it until then. These run the same check
 // on entry. Link battles keep the retail timing so both consoles agree.
@@ -1210,7 +1210,7 @@ bool8 HandleFaintedMonActions(void)
                     gBattleStruct->faintedActionsState = 2;
                     return TRUE;
                 }
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
                 // BattleScript_GiveExp also clears a fainted battler's Ability and item.
                 // The test above skips it for a player Pokemon whose party index matches
                 // a foe that already fainted, so clear them here. Left in a vacant slot,
@@ -1261,7 +1261,7 @@ bool8 HandleFaintedMonActions(void)
         case 6:
             if (AbilityBattleEffects(ABILITYEFFECT_INTIMIDATE1, 0, 0, 0, 0)
              || AbilityBattleEffects(ABILITYEFFECT_TRACE, 0, 0, 0, 0)
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
              || TryCureStatusAfterTrace() // before a held Berry is used up
 #endif
              || ItemBattleEffects(ITEMEFFECT_NORMAL, 0, TRUE)
@@ -3264,7 +3264,7 @@ u8 IsMonDisobedient(void)
             gBattlescriptCurrInstr = BattleScript_IgnoresAndUsesRandomMove;
             gBattlerTarget = GetMoveTarget(gCalledMove, NO_TARGET_OVERRIDE);
             gHitMarker |= HITMARKER_DISOBEDIENT_MOVE;
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
             // The selected move's script has already run up to its attackcanceler.
             // Undo what it set there, or the replacement, which sets only what it
             // needs, would use the rest. Link battles returned above.

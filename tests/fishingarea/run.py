@@ -197,8 +197,8 @@ def main():
     parser.add_argument("--msys", default=r"C:\msys64")
     parser.add_argument("--workdir", default=str(REPO / "build" / "fishingarea-test"),
                         help="must be outside %%TEMP%%, or mGBA stops on a warning dialog")
-    parser.add_argument("--roms", nargs="+", default=["pokefirered_rev1", "build/fishingarea-test/prefix/pokeearthbrown",
-                                                      "pokeearthbrown"])
+    parser.add_argument("--roms", nargs="+", default=["pokefirered_rev1", "build/fishingarea-test/prefix/pokefireleafdefinitive_firered",
+                                                      "pokefireleafdefinitive_firered"])
     parser.add_argument("--scenarios", nargs="+", default=["locked", "sevii", "synthetic"],
                         choices=["locked", "sevii", "synthetic"])
     parser.add_argument("--timeout", type=int, default=600, help="seconds per mGBA run")

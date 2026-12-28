@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Leftover data in a vacant slot: stock FireRed 1.1 against EarthBrown.
 
-Build both first (make compare_firered_rev1; make earthbrown). Each case starts a
+Build both first (make compare_firered_rev1; make fireleafdefinitive). Each case starts a
 new game with no save file, so no existing save is read or written, fights a
 double battle from the ordinary battle menus, and plays one more turn after the
 move under test. The fixture and roll setup are described in
@@ -22,7 +22,7 @@ handles the faint with the link flag set and must keep the retail behavior.
 To run the build from before the fix, keep its .gba and .elf in a folder and
 pass its path without extension with --prefix. It must behave as stock does. The
 default is used when the files exist:
-    build/lightningrod-test/prefix/pokeearthbrown
+    build/lightningrod-test/prefix/pokefireleafdefinitive_firered
 """
 import argparse
 import bisect
@@ -389,7 +389,7 @@ def main():
     parser.add_argument("--workdir", default=str(REPO / "build" / "lightningrod-test"),
                         help="must be outside %%TEMP%%, or mGBA stops on a warning dialog")
     parser.add_argument("--stock", default="pokefirered_rev1")
-    parser.add_argument("--fixed", default="pokeearthbrown")
+    parser.add_argument("--fixed", default="pokefireleafdefinitive_firered")
     parser.add_argument("--prefix", help="pre-fix EarthBrown, path without extension")
     parser.add_argument("--scenarios", nargs="+", default=list(CASES) + LEFTOVER_CASES,
                         choices=list(CASES) + LEFTOVER_CASES)
@@ -399,7 +399,7 @@ def main():
     work = Path(args.workdir)
     work.mkdir(parents=True, exist_ok=True)
     prefix = args.prefix
-    default = "build/lightningrod-test/prefix/pokeearthbrown"
+    default = "build/lightningrod-test/prefix/pokefireleafdefinitive_firered"
     if not prefix and (REPO / f"{default}.gba").exists():
         prefix = default
     # Stock comes first: the others are compared with it.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Facade trainer AI scoring: stock FireRed 1.1 against EarthBrown.
 
-Build both first (make compare_firered_rev1; make earthbrown). Each ROM starts a
+Build both first (make compare_firered_rev1; make fireleafdefinitive). Each ROM starts a
 new game with no save file, so no existing save is read or written, and fights
 one trainer battle in which every turn is one case. See facade_test.lua.
 
@@ -21,7 +21,7 @@ Every status pair runs three ways:
 To run the build from before the fix, keep its .gba and .elf in a folder and
 pass its path without extension with --prefix. It must behave as stock does. The
 default is used when the files exist:
-    build/facade-test/prefix/pokeearthbrown
+    build/facade-test/prefix/pokefireleafdefinitive_firered
 """
 import argparse
 import bisect
@@ -208,7 +208,7 @@ def main():
     parser.add_argument("--workdir", default=str(REPO / "build" / "facade-test"),
                         help="must be outside %%TEMP%%, or mGBA stops on a warning dialog")
     parser.add_argument("--stock", default="pokefirered_rev1")
-    parser.add_argument("--fixed", default="pokeearthbrown")
+    parser.add_argument("--fixed", default="pokefireleafdefinitive_firered")
     parser.add_argument("--prefix", help="pre-fix EarthBrown, path without extension")
     parser.add_argument("--timeout", type=int, default=600, help="seconds per mGBA run")
     args = parser.parse_args()
@@ -216,7 +216,7 @@ def main():
     work = Path(args.workdir)
     work.mkdir(parents=True, exist_ok=True)
     prefix = args.prefix
-    default = "build/facade-test/prefix/pokeearthbrown"
+    default = "build/facade-test/prefix/pokefireleafdefinitive_firered"
     if not prefix and (REPO / f"{default}.gba").exists():
         prefix = default
     roms = {"stock": args.stock, **({"prefix": prefix} if prefix else {}), "fixed": args.fixed}

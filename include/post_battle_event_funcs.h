@@ -1,7 +1,7 @@
 #ifndef GUARD_POST_BATTLE_EVENT_FUNCS_H
 #define GUARD_POST_BATTLE_EVENT_FUNCS_H
 
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
 void TryGiveHallOfFameTickets(void);
 #endif
 

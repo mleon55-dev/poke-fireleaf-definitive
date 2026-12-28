@@ -1,0 +1,9 @@
+# Compatibility
+
+The FireRed and LeafGreen builds target their respective retail game codes and preserve the 128 KiB banked Flash save layout. Pokémon records, species IDs and move IDs retain Generation III encoding. Event tickets use existing items and flags. The PP Max pickup uses the existing hidden-item flag.
+
+Battle fixes can change single-player outcomes. Review link-specific branches and RNG consumption when changing battle rules. Test supported cable and wireless activities with retail partners in both directions.
+
+DS Pal Park requires a compatible cartridge board and retail DS game on a DS or DS Lite. Test migration of six eligible boxed Pokémon, then reload the GBA save and verify both save slots and remaining data. Physical cartridge, link and Pal Park tests remain pending.
+
+Custom encounters and corrected roamer IVs can differ from assumptions in legality tools. Check the focused regression runners in `tests/` and the historical findings in `docs/bug-fix-checklist.md`.

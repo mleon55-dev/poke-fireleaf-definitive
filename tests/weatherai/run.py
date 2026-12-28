@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Trainer AI weather scoring: stock FireRed 1.1 against EarthBrown.
 
-Build both first (make compare_firered_rev1; make earthbrown). Each run starts a
+Build both first (make compare_firered_rev1; make fireleafdefinitive). Each run starts a
 new game with no save file, so no existing save is read or written, and reads the
 scores of the normal trainer AI decision. The fixtures, the state written and the
 controlled RNG are described in weather_ai_test.lua.
@@ -14,7 +14,7 @@ let the turn play out to show that behavior.
 To run the build from before the fix, keep its .gba and .elf in a folder and pass
 its path without extension with --prefix. It must score as stock does. The
 default is used when the files exist:
-    build/weatherai-test/prefix/pokeearthbrown
+    build/weatherai-test/prefix/pokefireleafdefinitive_firered
 
 mGBA is copied into the work folder and run from there, so its autorun setting
 cannot collide with another harness using the installed copy.
@@ -458,7 +458,7 @@ def main():
     parser.add_argument("--workdir", default=str(REPO / "build" / "weatherai-test"),
                         help="must be outside %%TEMP%%, or mGBA stops on a warning dialog")
     parser.add_argument("--stock", default="pokefirered_rev1")
-    parser.add_argument("--fixed", default="pokeearthbrown")
+    parser.add_argument("--fixed", default="pokefireleafdefinitive_firered")
     parser.add_argument("--prefix", help="pre-fix EarthBrown, path without extension")
     parser.add_argument("--sessions", nargs="+", default=list(SESSIONS), choices=list(SESSIONS))
     parser.add_argument("--timeout", type=int, default=900, help="seconds per mGBA run")
@@ -470,7 +470,7 @@ def main():
     if not mgba.exists():
         shutil.copytree(Path(args.mgba).parent, mgba.parent, dirs_exist_ok=True)
     prefix = args.prefix
-    default = "build/weatherai-test/prefix/pokeearthbrown"
+    default = "build/weatherai-test/prefix/pokefireleafdefinitive_firered"
     if not prefix and (REPO / f"{default}.gba").exists():
         prefix = default
     roms = {"stock": args.stock, **({"prefix": prefix} if prefix else {}), "fixed": args.fixed}

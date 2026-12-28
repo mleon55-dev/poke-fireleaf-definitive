@@ -2929,7 +2929,7 @@ static u16 GetMapsecUnderCursor(void)
         return MAPSEC_NONE;
 
     mapsec = GetSelectedMapSection(GetSelectedRegionMap(), LAYER_MAP, sMapCursor->y, sMapCursor->x);
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
     // Each island is named after its own first visit, matching when it is drawn.
     // Retail checks Navel Rock's flag for both.
     if ((mapsec == MAPSEC_NAVEL_ROCK && !FlagGet(FLAG_WORLD_MAP_NAVEL_ROCK_EXTERIOR))

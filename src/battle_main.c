@@ -2889,7 +2889,7 @@ static void TryDoEventsBeforeFirstTurn(void)
         return;
     if (AbilityBattleEffects(ABILITYEFFECT_TRACE, 0, 0, 0, 0) != 0)
         return;
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
     if (TryCureStatusOnEntry()) // after Trace, so a copied Ability counts
         return;
 #endif
@@ -3931,7 +3931,7 @@ static void ReturnFromBattleToOverworld(void)
         if (gBattleTypeFlags & BATTLE_TYPE_ROAMER)
         {
             UpdateRoamerHPStatus(&gEnemyParty[0]);
-#if defined(BUGFIX) || defined(EARTHBROWN) || REVISION >= 0xA
+#if defined(BUGFIX) || defined(FIRELEAF_DEFINITIVE) || REVISION >= 0xA
             if ((gBattleOutcome == B_OUTCOME_WON) || gBattleOutcome == B_OUTCOME_CAUGHT || gBattleOutcome == B_OUTCOME_DREW)
 #else
             if ((gBattleOutcome & B_OUTCOME_WON) || gBattleOutcome == B_OUTCOME_CAUGHT) // Bug: When Roar is used by roamer, gBattleOutcome is B_OUTCOME_PLAYER_TELEPORTED (5).

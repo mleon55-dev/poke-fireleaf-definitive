@@ -300,7 +300,7 @@ struct BattleHistory
     /*0x22*/ u8 itemEffects[MAX_BATTLERS_COUNT / 2];
     /*0x24*/ u16 trainerItems[MAX_BATTLERS_COUNT];
     /*0x2C*/ u8 itemsNo;
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
     /*0x2D*/ u8 usedMovesPartyIds[MAX_BATTLERS_COUNT / 2]; // whose moves usedMoves holds
 #endif
 };

@@ -281,7 +281,7 @@ static void Task_PCMainMenu(u8 taskId)
         case MENU_B_PRESSED:
         case OPTION_EXIT:
             ClearStdWindowAndFrame(0, TRUE);
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
             // Stock only clears the window, leaking its slot and tile buffer.
             // Copy just the tilemap: a queued graphics copy would still be
             // reading the tile buffer after RemoveWindow frees it.

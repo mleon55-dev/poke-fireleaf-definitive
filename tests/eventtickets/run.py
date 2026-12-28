@@ -5,9 +5,9 @@ source of existing postgame saves.
 
 Three builds are needed:
   stock  make compare_firered_rev1
-  on     make earthbrown
-  off    set EARTHBROWN_MYSTIC_TICKET to 0 in include/constants/earthbrown.h,
-         make earthbrown, copy pokeearthbrown.gba and .elf into
+  on     make fireleafdefinitive
+  off    set FIRELEAF_DEFINITIVE_MYSTIC_TICKET to 0 in include/constants/fireleafdefinitive.h,
+         make fireleafdefinitive, copy pokefireleafdefinitive_firered.gba and .elf into
          build/eventtickets-test/off/, set it back to 1 and rebuild
 --off takes another path, without extension.
 
@@ -310,8 +310,8 @@ def main():
     parser.add_argument("--mgba", default=r"C:\mGBA-0.11.0\mGBA.exe")
     parser.add_argument("--msys", default=r"C:\msys64")
     parser.add_argument("--stock", default=str(REPO / "pokefirered_rev1"))
-    parser.add_argument("--on", default=str(REPO / "pokeearthbrown"))
-    parser.add_argument("--off", default=str(REPO / "build" / "eventtickets-test" / "off" / "pokeearthbrown"))
+    parser.add_argument("--on", default=str(REPO / "pokefireleafdefinitive_firered"))
+    parser.add_argument("--off", default=str(REPO / "build" / "eventtickets-test" / "off" / "pokefireleafdefinitive_firered"))
     parser.add_argument("--workdir", default=str(REPO / "build" / "eventtickets-test"),
                         help="must be outside %%TEMP%%, or mGBA stops on a warning dialog")
     parser.add_argument("--jobs", nargs="+", help="default: all. A job needs the save of the job it continues.")

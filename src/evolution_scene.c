@@ -938,7 +938,7 @@ static void Task_EvolutionScene(u8 taskId)
                 sEvoCursorPos = 1;
                 BattleCreateYesNoCursorAt();
             }
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
             // B wins when both are newly pressed. Otherwise A starts its fade
             // to black, then B moves on to "Stop learning?" behind it.
             if (JOY_NEW(A_BUTTON) && !JOY_NEW(B_BUTTON))

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Evolution move-learning blackout test: stock FireRed 1.1 against EarthBrown.
 
-Build both first (make compare_firered_rev1; make earthbrown). Each case starts a
+Build both first (make compare_firered_rev1; make fireleafdefinitive). Each case starts a
 new game with no save file, so no existing save is read or written. A level 9
 Metapod with four moves is given a Rare Candy from the Bag; it evolves and
 Butterfree tries to learn Confusion.
@@ -15,7 +15,7 @@ screen, take input on it, and end with the expected moves. Stock is expected to
 be black from the trigger until the next screen reload.
 
 To run an older EarthBrown build, keep its .gba and .elf in a folder and pass
-its path without extension, e.g. --roms build/evolearn-test/prefix/pokeearthbrown
+its path without extension, e.g. --roms build/evolearn-test/prefix/pokefireleafdefinitive_firered
 """
 import argparse
 import shutil
@@ -186,7 +186,7 @@ def judge(kind, scenario, result, folder):
 
 
 def run(args, work, rom, scenario, stub):
-    kind = "earthbrown" if Path(rom).name == "pokeearthbrown" else "stock"
+    kind = "fireleafdefinitive" if Path(rom).name == "pokefireleafdefinitive_firered" else "stock"
     folder = work / f"{rom.replace('/', '_').replace(chr(92), '_')}-{scenario}"
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir()
@@ -230,7 +230,7 @@ def main():
     parser.add_argument("--msys", default=r"C:\msys64")
     parser.add_argument("--workdir", default=str(REPO / "build" / "evolearn-test"),
                         help="must be outside %%TEMP%%, or mGBA stops on a warning dialog")
-    parser.add_argument("--roms", nargs="+", default=["pokefirered_rev1", "pokeearthbrown"])
+    parser.add_argument("--roms", nargs="+", default=["pokefirered_rev1", "pokefireleafdefinitive_firered"])
     parser.add_argument("--scenarios", nargs="+", default=list(EXPECT), choices=list(EXPECT))
     parser.add_argument("--timeout", type=int, default=300, help="seconds per mGBA run")
     args = parser.parse_args()

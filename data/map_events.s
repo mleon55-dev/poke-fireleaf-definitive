@@ -15,7 +15,7 @@
     .section .rodata
 
 @ Hidden items that differ in EarthBrown. The collected flag is the same in both builds.
-.ifdef EARTHBROWN
+.ifdef FIRELEAF_DEFINITIVE
     .equiv HIDDEN_ITEM_SSANNE_EXTERIOR, ITEM_PP_MAX
 .else
     .equiv HIDDEN_ITEM_SSANNE_EXTERIOR, ITEM_LAVA_COOKIE

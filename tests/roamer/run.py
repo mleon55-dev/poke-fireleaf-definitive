@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Roaming-beast outcome test: stock FireRed 1.1 (control) against EarthBrown.
 
-Build both first (make compare_firered_rev1; make earthbrown). For each mGBA run
+Build both first (make compare_firered_rev1; make fireleafdefinitive). For each mGBA run
 this registers roamer_test.lua as an autorun script in the portable mGBA folder's
 qt.ini, then restores that file. Each case runs one battle, saves, closes mGBA,
 then reloads that save in a new mGBA process.
@@ -62,7 +62,7 @@ STOCK_STATUS_WORD = SEED_STATUS | SEED_CONTEST[0] << 8 | SEED_CONTEST[1] << 16 |
 
 def status_checks(kind, battle, reload):
     """Status word and contest values of each rebuilt encounter, and the saved record."""
-    wanted = SEED_STATUS if kind == "earthbrown" else STOCK_STATUS_WORD
+    wanted = SEED_STATUS if kind == "fireleafdefinitive" else STOCK_STATUS_WORD
     problems, detail = [], []
     for label, source, prefix in (("battle", battle, "encounter"), ("reload", reload, "reencounter")):
         word = int(source[f"{prefix}_status"])
@@ -149,7 +149,7 @@ def iv_checks(scenario, kind, battle, reload, saved):
     """The saved record supplies the expected values; stock truncates them."""
     record = unpack_ivs(saved)
     problems = check_ivs("seeded record", record, SEED_IVS)
-    wanted = record if kind == "earthbrown" else STOCK_BATTLE_IVS
+    wanted = record if kind == "fireleafdefinitive" else STOCK_BATTLE_IVS
     seen = {}
 
     def expect(label, source, key, values=wanted):
@@ -169,8 +169,8 @@ def iv_checks(scenario, kind, battle, reload, saved):
 
 
 def check(scenario, kind, first, second):
-    outcome, stock, earthbrown = EXPECT[scenario]
-    active = earthbrown if kind == "earthbrown" else stock
+    outcome, stock, fireleafdefinitive = EXPECT[scenario]
+    active = fireleafdefinitive if kind == "fireleafdefinitive" else stock
     before, after, loaded = first["before"], first["after"], second["roamer"]
     problems = []
     if first["outcome"] != outcome:
@@ -195,7 +195,7 @@ def main():
     parser.add_argument("--workdir", default=str(REPO / "build" / "roamer-test"),
                         help="must be outside %%TEMP%%, or mGBA stops on a warning dialog")
     parser.add_argument("--scenarios", nargs="+", default=list(EXPECT), choices=list(EXPECT))
-    parser.add_argument("--roms", nargs="+", default=["pokefirered_rev1", "pokeearthbrown"])
+    parser.add_argument("--roms", nargs="+", default=["pokefirered_rev1", "pokefireleafdefinitive_firered"])
     parser.add_argument("--timeout", type=int, default=240, help="seconds per mGBA run")
     args = parser.parse_args()
 
@@ -205,7 +205,7 @@ def main():
     failed = 0
     for rom in args.roms:
         sym = symbols(args, rom)
-        kind = "earthbrown" if rom == "pokeearthbrown" else "stock"
+        kind = "fireleafdefinitive" if rom == "pokefireleafdefinitive_firered" else "stock"
         for scenario in args.scenarios:
             folder = work / f"{rom}-{scenario}"
             shutil.rmtree(folder, ignore_errors=True)

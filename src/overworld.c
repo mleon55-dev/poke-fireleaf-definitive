@@ -344,7 +344,7 @@ static void Overworld_ResetStateAfterWhitingOut(void)
     VarSet(VAR_QL_ENTRANCE, 0);
 }
 
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
 // The pen beside the Four Island Day Care has one way in, the tile (16, 13)
 // where the Day Care Man stands. With an Egg waiting, a map load steps him down
 // to (16, 14) wherever the player is, so a player on that tile or behind it has
@@ -393,7 +393,7 @@ static void Overworld_ResetStateOnContinue(void)
     ChooseAmbientCrySpecies();
     UpdateLocationHistoryForRoamer();
     RoamerMoveToOtherLocationSet();
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
     FreePlayerFromFourIslandDayCare();
     // For a save that cleared the League before the tickets were awarded.
     TryGiveHallOfFameTickets();
@@ -854,7 +854,7 @@ static void LoadMapFromWarp(bool32 unused)
     SetDefaultFlashLevel();
     Overworld_ClearSavedMusic();
     RunOnTransitionMapScript();
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
     FreePlayerFromFourIslandDayCare();
 #endif
     TryRegenerateRenewableHiddenItems();

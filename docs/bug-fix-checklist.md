@@ -1,6 +1,6 @@
-# EarthBrown bug-fix checklist
+# Bug-fix checklist
 
-Track fixes individually against English GBA FireRed 1.1. The EarthBrown target uses `EARTHBROWN` to select its changes. Preserve the matching stock builds and consult the [compatibility guide](earthbrown-compatibility.md) before changing save data or battle behavior.
+The historical evidence below comes from EarthBrown's English FireRed 1.1 builds. FireLeaf Definitive uses `FIRELEAF_DEFINITIVE` for the inherited fixes and also provides a LeafGreen build. Consult the [compatibility guide](compatibility.md) before changing save data or battle behavior. The original test results describe the historical builds.
 
 ## Reviewed fixes
 
@@ -938,12 +938,12 @@ Track fixes individually against English GBA FireRed 1.1. The EarthBrown target 
 - [ ] Reproduce the issue or document the source-level condition.
 - [ ] Build EarthBrown and check the stock matching target where applicable.
 - [ ] Run a focused regression against the stock control and EarthBrown where feasible.
-- [ ] Check save, link and Pal Park implications using the [hardware test matrix](earthbrown-compatibility.md#hardware-test-matrix).
+- [ ] Check save, link and Pal Park implications using the [compatibility guide](compatibility.md).
 - [ ] Record results and remaining hardware checks before marking the fix reviewed.
 
 ## Mail and roamer compatibility testing
 
 - [ ] Test the fixes on a physical GBA and the intended cartridge. Check saving, power cycling, and Flash recovery on a disposable save.
-- [ ] Test link play with retail partners. Trade valid Mail both ways, then check link battles and the supported Union Room paths from the [hardware test matrix](earthbrown-compatibility.md#hardware-test-matrix).
+- [ ] Test link play with retail partners. Trade valid Mail both ways, then check link battles and the supported Union Room paths described in the [compatibility guide](compatibility.md).
 - [ ] Test Pal Park on a DS or DS Lite. Verify migration and confirm that valid Mail, unrelated Pokémon, and roamer state survive reloading the cartridge after the DS writes the save.
 - [x] Test a save with one damaged slot in mGBA on the current Mail build. The older slot loaded and Mail repair preserved valid party Mail, PC Mail, and PC storage.

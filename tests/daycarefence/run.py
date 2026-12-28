@@ -9,10 +9,10 @@ or behind it then has no way out. No in-game warp lands there, so the "trap" and
 other phase uses button input, and all saves are made from the Start menu by the
 game itself. Each build starts a new game with no save file.
 
-Build both first (make compare_firered_rev1; make earthbrown). To compare with
+Build both first (make compare_firered_rev1; make fireleafdefinitive). To compare with
 the build from before the fix, keep its .gba and .elf in a folder and pass its
 path without extension with --prefix. The default is used when the files exist:
-    build/daycarefence-test/prefix/pokeearthbrown
+    build/daycarefence-test/prefix/pokefireleafdefinitive_firered
 
 mGBA reads its autorun script from qt.ini beside the executable, so two test
 runs must not share one mGBA folder at the same time. Point --mgba at a private
@@ -284,7 +284,7 @@ def main():
     parser.add_argument("--workdir", default=str(REPO / "build" / "daycarefence-test"),
                         help="must be outside %%TEMP%%, or mGBA stops on a warning dialog")
     parser.add_argument("--stock", default="pokefirered_rev1")
-    parser.add_argument("--fixed", default="pokeearthbrown")
+    parser.add_argument("--fixed", default="pokefireleafdefinitive_firered")
     parser.add_argument("--prefix", help="pre-fix EarthBrown, path without extension")
     parser.add_argument("--timeout", type=int, default=900, help="seconds per mGBA run")
     args = parser.parse_args()
@@ -292,7 +292,7 @@ def main():
     work = Path(args.workdir).resolve()
     work.mkdir(parents=True, exist_ok=True)
     prefix = args.prefix
-    default = "build/daycarefence-test/prefix/pokeearthbrown"
+    default = "build/daycarefence-test/prefix/pokefireleafdefinitive_firered"
     if not prefix and (REPO / f"{default}.gba").exists():
         prefix = default
     roms = {"stock": args.stock, **({"prefix": prefix} if prefix else {}), "fixed": args.fixed}

@@ -7,11 +7,11 @@
 #include "load_save.h"
 #include "item.h"
 #include "post_battle_event_funcs.h"
-#include "constants/earthbrown.h"
+#include "constants/fireleafdefinitive.h"
 #include "constants/heal_locations.h"
 #include "constants/items.h"
 
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
 // A ticket already in the Bag counts as awarded. One that does not fit leaves
 // its flags alone and is tried again at the next Continue or League clear.
 static void TryGiveEventTicket(u16 itemId, u16 enableShipFlag, u16 receivedFlag)
@@ -29,7 +29,7 @@ void TryGiveHallOfFameTickets(void)
     if (!FlagGet(FLAG_SYS_GAME_CLEAR))
         return;
     TryGiveEventTicket(ITEM_AURORA_TICKET, FLAG_ENABLE_SHIP_BIRTH_ISLAND, FLAG_RECEIVED_AURORA_TICKET);
-#if EARTHBROWN_MYSTIC_TICKET
+#if FIRELEAF_DEFINITIVE_MYSTIC_TICKET
     TryGiveEventTicket(ITEM_MYSTIC_TICKET, FLAG_ENABLE_SHIP_NAVEL_ROCK, FLAG_RECEIVED_MYSTIC_TICKET);
 #endif
 }
@@ -89,7 +89,7 @@ bool8 EnterHallOfFame(void)
         }
 #endif
     }
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
     // Before the Hall of Fame screen saves the game.
     TryGiveHallOfFameTickets();
 #endif

@@ -1051,7 +1051,7 @@ static void TryEnableNationalDexFromLinkPartner(void)
         EnableNationalPokedex();*/
 }
 
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
 // The sent Pokemon may free a record only if it is a party record that no other
 // party Pokemon owns.
 static bool8 CanFreeSentMail(u16 mailId, u8 sentPartyIdx)
@@ -1095,7 +1095,7 @@ static void TradeMons(u8 playerPartyIdx, u8 partnerPartyIdx)
     u16 partnerMail = GetMonData(partnerMon, MON_DATA_MAIL);
 
     // The mail attached to the sent Pokemon no longer exists in your file.
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
     if (CanFreeSentMail(playerMail, playerPartyIdx))
 #else
     if (playerMail != MAIL_NONE)
@@ -1112,7 +1112,7 @@ static void TradeMons(u8 playerPartyIdx, u8 partnerPartyIdx)
 
     // Associate your partner's mail with the Pokemon they sent over.
     if (partnerMail != MAIL_NONE)
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
         ReceivePartnerMail(playerMon, partnerMail);
 #else
         GiveMailToMon2(playerMon, &gLinkPartnerMail[partnerMail]);

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Multi-strike contact status: stock FireRed 1.1 against EarthBrown.
 
-Build both first (make compare_firered_rev1; make earthbrown). Each case starts a
+Build both first (make compare_firered_rev1; make fireleafdefinitive). Each case starts a
 new game with no save file, so no existing save is read or written, then uses one
 move in a scripted wild battle through the ordinary menus and runs away.
 
@@ -15,7 +15,7 @@ during the move and must match stock exactly.
 
 To run the build from before the fix, keep its .gba and .elf in a folder and
 pass its path without extension. It is judged as EarthBrown, so it should fail:
-    --roms pokefirered_rev1 build/multistrike-test/prefix/pokeearthbrown pokeearthbrown
+    --roms pokefirered_rev1 build/multistrike-test/prefix/pokefireleafdefinitive_firered pokefireleafdefinitive_firered
 """
 import argparse
 import bisect
@@ -137,7 +137,7 @@ def move_randoms(seen):
 
 def judge(kind, scenario, seen):
     hits, stock, fixed, ability = CASES[scenario]
-    wanted = fixed if kind == "earthbrown" and fixed else stock
+    wanted = fixed if kind == "fireleafdefinitive" and fixed else stock
     problems = []
     if "after" not in seen:
         return ["the move never finished"], ""
@@ -217,7 +217,7 @@ def compare(scenario, seen, stock):
 
 def run(args, work, rom, scenario, stub, syms):
     sym, functions = syms
-    kind = "earthbrown" if Path(rom).name == "pokeearthbrown" else "stock"
+    kind = "fireleafdefinitive" if Path(rom).name == "pokefireleafdefinitive_firered" else "stock"
     folder = work / f"{rom.replace('/', '_').replace(chr(92), '_')}-{scenario}"
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir()
@@ -265,7 +265,7 @@ def main():
     parser.add_argument("--msys", default=r"C:\msys64")
     parser.add_argument("--workdir", default=str(REPO / "build" / "multistrike-test"),
                         help="must be outside %%TEMP%%, or mGBA stops on a warning dialog")
-    parser.add_argument("--roms", nargs="+", default=["pokefirered_rev1", "pokeearthbrown"],
+    parser.add_argument("--roms", nargs="+", default=["pokefirered_rev1", "pokefireleafdefinitive_firered"],
                         help="stock must come first: the others are compared with it")
     parser.add_argument("--scenarios", nargs="+", default=list(CASES), choices=list(CASES))
     parser.add_argument("--timeout", type=int, default=240, help="seconds per mGBA run")

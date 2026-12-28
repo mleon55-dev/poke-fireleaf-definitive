@@ -5,7 +5,7 @@
 #include "item.h"
 #include "random.h"
 #include "battle_ai_script_commands.h"
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
 #include "battle_util.h"
 #endif
 #include "constants/abilities.h"
@@ -466,7 +466,7 @@ static void RecordLastUsedMoveByTarget(void)
 {
     s32 i;
 
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
     // The history belongs to the Pokemon now in the slot and holds each move once.
     u8 slot = gBattlerTarget >> 1;
     u16 *moves = BATTLE_HISTORY->usedMoves[slot].moves;
@@ -1450,7 +1450,7 @@ enum
     WEATHER_TYPE_RAIN,
     WEATHER_TYPE_SANDSTORM,
     WEATHER_TYPE_HAIL,
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
     WEATHER_TYPE_NONE, // matches no AI_WEATHER_* value
 #endif
 };
@@ -1459,7 +1459,7 @@ extern u16 gBattleWeather;
 
 static void Cmd_get_weather(void)
 {
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
     // Without this, clear weather leaves an earlier command's result, often the
     // target's Ability, to be read as a weather.
     AI_THINKING_STRUCT->funcResult = WEATHER_TYPE_NONE;
@@ -1713,7 +1713,7 @@ static void Cmd_if_doesnt_have_move(void)
     }
 }
 
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
 // Whether the AI has seen the target use a move with this effect.
 static bool8 TargetHasUsedMoveWithEffect(u8 effect)
 {
@@ -1755,7 +1755,7 @@ static void Cmd_if_has_move_with_effect(void)
     3: never checks i, so the entire check is useless and there's never a jump
     bugs 1 and 3 were fixed in emerald, bug 2 was not
 */
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
         if (TargetHasUsedMoveWithEffect(sAIScriptPtr[2]))
             sAIScriptPtr = T1_READ_PTR(sAIScriptPtr + 3);
         else
@@ -1801,7 +1801,7 @@ static void Cmd_if_doesnt_have_move_with_effect(void)
         break;
     case AI_TARGET:
     case AI_TARGET_PARTNER:
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
         if (TargetHasUsedMoveWithEffect(sAIScriptPtr[2]))
             sAIScriptPtr += 7;
         else
@@ -2003,7 +2003,7 @@ static void Cmd_get_used_held_item(void)
 
 static void Cmd_get_move_type_from_result(void)
 {
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
     if (AI_THINKING_STRUCT->funcResult >= MOVES_COUNT)
         AI_THINKING_STRUCT->funcResult = MOVE_NONE;
 #endif
@@ -2014,7 +2014,7 @@ static void Cmd_get_move_type_from_result(void)
 
 static void Cmd_get_move_power_from_result(void)
 {
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
     if (AI_THINKING_STRUCT->funcResult >= MOVES_COUNT)
         AI_THINKING_STRUCT->funcResult = MOVE_NONE;
 #endif
@@ -2025,7 +2025,7 @@ static void Cmd_get_move_power_from_result(void)
 
 static void Cmd_get_move_effect_from_result(void)
 {
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
     // The last used move can be MOVE_UNAVAILABLE, which is past the end of the table.
     if (AI_THINKING_STRUCT->funcResult >= MOVES_COUNT)
         AI_THINKING_STRUCT->funcResult = MOVE_NONE;

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Disobedience side effects: stock FireRed 1.1 against EarthBrown.
 
-Build both first (make compare_firered_rev1; make earthbrown). Each case starts a
+Build both first (make compare_firered_rev1; make fireleafdefinitive). Each case starts a
 new game with no save file, so no existing save is read or written, selects the
 first move through the ordinary battle menu in a scripted wild battle, then runs
 away. The fixture and roll setup are described in disobedience_test.lua.
@@ -18,7 +18,7 @@ Every other case, including the "link-*" ones, must match stock exactly.
 To run the build from before the fix, keep its .gba and .elf in a folder and
 pass its path without extension with --prefix. It must show the bug as stock
 does. The default is used when the files exist:
-    build/disobedience-test/prefix/pokeearthbrown
+    build/disobedience-test/prefix/pokefireleafdefinitive_firered
 """
 import argparse
 import bisect
@@ -347,7 +347,7 @@ def main():
     parser.add_argument("--workdir", default=str(REPO / "build" / "disobedience-test"),
                         help="must be outside %%TEMP%%, or mGBA stops on a warning dialog")
     parser.add_argument("--stock", default="pokefirered_rev1")
-    parser.add_argument("--fixed", default="pokeearthbrown")
+    parser.add_argument("--fixed", default="pokefireleafdefinitive_firered")
     parser.add_argument("--prefix", help="pre-fix EarthBrown, path without extension")
     parser.add_argument("--scenarios", nargs="+", default=list(CASES), choices=list(CASES))
     parser.add_argument("--timeout", type=int, default=240, help="seconds per mGBA run")
@@ -356,7 +356,7 @@ def main():
     work = Path(args.workdir)
     work.mkdir(parents=True, exist_ok=True)
     prefix = args.prefix
-    default = "build/disobedience-test/prefix/pokeearthbrown"
+    default = "build/disobedience-test/prefix/pokefireleafdefinitive_firered"
     if not prefix and (REPO / f"{default}.gba").exists():
         prefix = default
     # Stock comes first: the others are compared with it.

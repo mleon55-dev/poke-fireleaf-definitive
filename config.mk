@@ -48,9 +48,13 @@ ifeq ($(GAME_REVISION),10)
 endif
 
 # EarthBrown: separate name so its objects never mix with the stock FireRed 1.1 build
-EARTHBROWN ?= 0
-ifeq ($(EARTHBROWN),1)
-  BUILD_NAME  := earthbrown
+FIRELEAF_DEFINITIVE ?= 0
+ifeq ($(FIRELEAF_DEFINITIVE),1)
+  ifeq ($(GAME_VERSION),FIRERED)
+  BUILD_NAME := fireleafdefinitive_firered
+else
+  BUILD_NAME := fireleafdefinitive_leafgreen
+endif
 endif
 
 # Modern GCC

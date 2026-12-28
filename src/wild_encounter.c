@@ -186,9 +186,6 @@ static u16 GetCurrentMapWildMonHeaderId(void)
         if (gWildMonHeaders[i].mapGroup == gSaveBlock1Ptr->location.mapGroup &&
             gWildMonHeaders[i].mapNum == gSaveBlock1Ptr->location.mapNum)
         {
-            // EarthBrown's first Altering Cave table holds every species, so it
-            // is used whatever VAR_ALTERING_CAVE_WILD_SET says.
-#if !defined(EARTHBROWN)
             if (gSaveBlock1Ptr->location.mapGroup == MAP_GROUP(MAP_SIX_ISLAND_ALTERING_CAVE) &&
                 gSaveBlock1Ptr->location.mapNum == MAP_NUM(MAP_SIX_ISLAND_ALTERING_CAVE))
             {
@@ -198,7 +195,6 @@ static u16 GetCurrentMapWildMonHeaderId(void)
 
                 i += alteringCaveId;
             }
-#endif
 
             if (!UnlockedTanobyOrAreNotInTanoby())
                 break;

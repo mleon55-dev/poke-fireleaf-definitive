@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stat refresh after a level up in doubles: stock FireRed 1.1 against EarthBrown.
 
-Build both first (make compare_firered_rev1; make earthbrown). Each case starts a
+Build both first (make compare_firered_rev1; make fireleafdefinitive). Each case starts a
 new game with no save file, so no existing save is read or written, and plays a
 battle from the ordinary battle menus. The fixture and turns are described in
 spdef_test.lua.
@@ -16,7 +16,7 @@ must match stock.
 To run the build from before the fix, keep its .gba and .elf in a folder and
 pass its path without extension with --prefix. It must behave as stock does. The
 default is used when the files exist:
-    build/spdef-test/prefix/pokeearthbrown
+    build/spdef-test/prefix/pokefireleafdefinitive_firered
 """
 import argparse
 import bisect
@@ -332,7 +332,7 @@ def main():
     parser.add_argument("--workdir", default=str(REPO / "build" / "spdef-test"),
                         help="must be outside %%TEMP%%, or mGBA stops on a warning dialog")
     parser.add_argument("--stock", default="pokefirered_rev1")
-    parser.add_argument("--fixed", default="pokeearthbrown")
+    parser.add_argument("--fixed", default="pokefireleafdefinitive_firered")
     parser.add_argument("--prefix", help="pre-fix EarthBrown, path without extension")
     parser.add_argument("--scenarios", nargs="+", default=list(CASES), choices=list(CASES))
     parser.add_argument("--timeout", type=int, default=300, help="seconds per mGBA run")
@@ -341,7 +341,7 @@ def main():
     work = Path(args.workdir)
     work.mkdir(parents=True, exist_ok=True)
     prefix = args.prefix
-    default = "build/spdef-test/prefix/pokeearthbrown"
+    default = "build/spdef-test/prefix/pokefireleafdefinitive_firered"
     if not prefix and (REPO / f"{default}.gba").exists():
         prefix = default
     # Stock comes first: the others are compared with it.

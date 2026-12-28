@@ -3654,7 +3654,7 @@ void SetBoxMonData(struct BoxPokemon *boxMon, s32 field, const void *dataArg)
         break;
     case MON_DATA_IVS:
     {
-#if defined(BUGFIX) || defined(EARTHBROWN)
+#if defined(BUGFIX) || defined(FIRELEAF_DEFINITIVE)
         u32 ivs = (u32)data[0] | ((u32)data[1] << 8) | ((u32)data[2] << 16) | ((u32)data[3] << 24);
 #else
         u32 ivs = *data; // Bug: Only the HP IV and the lower 3 bits of the Attack IV are read. The rest become 0.

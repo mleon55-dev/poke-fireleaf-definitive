@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Party reorder buffer test: stock FireRed 1.1 (control) against EarthBrown.
 
-Build both first (make compare_firered_rev1; make earthbrown). Each ROM starts a
+Build both first (make compare_firered_rev1; make fireleafdefinitive). Each ROM starts a
 new game with no save file, so no existing save is read or written. Three
 different Pokemon are given, then the party menu is opened from the start menu
 and SWITCH is used with button presses, keeping the menu open.
@@ -17,7 +17,7 @@ Returning to the field resets the whole heap, on both ROMs. The leak therefore
 only shows while the party menu stays open, which is where it is measured.
 
 To run an older EarthBrown build, keep its .gba and .elf in a folder and pass
-its path without extension, e.g. --roms build/partyswap-test/prefix/pokeearthbrown
+its path without extension, e.g. --roms build/partyswap-test/prefix/pokefireleafdefinitive_firered
 """
 import argparse
 import shutil
@@ -107,7 +107,7 @@ def judge(kind, result, swaps):
 
 
 def run(args, work, rom, stub):
-    kind = "earthbrown" if Path(rom).name == "pokeearthbrown" else "stock"
+    kind = "fireleafdefinitive" if Path(rom).name == "pokefireleafdefinitive_firered" else "stock"
     folder = work / rom.replace("/", "_").replace("\\", "_")
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir()
@@ -151,7 +151,7 @@ def main():
     parser.add_argument("--msys", default=r"C:\msys64")
     parser.add_argument("--workdir", default=str(REPO / "build" / "partyswap-test"),
                         help="must be outside %%TEMP%%, or mGBA stops on a warning dialog")
-    parser.add_argument("--roms", nargs="+", default=["pokefirered_rev1", "pokeearthbrown"])
+    parser.add_argument("--roms", nargs="+", default=["pokefirered_rev1", "pokefireleafdefinitive_firered"])
     parser.add_argument("--swaps", type=int, default=30,
                         help="swaps with the menu open; stock leaks each, so keep this small")
     parser.add_argument("--timeout", type=int, default=600, help="seconds per mGBA run")

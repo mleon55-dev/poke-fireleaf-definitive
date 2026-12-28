@@ -29,7 +29,7 @@ void ClearMailStruct(struct Mail *mail)
     mail->itemId = ITEM_NONE;
 }
 
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
 // Party Mail always lives in the first PARTY_SIZE records (the rest are the PC
 // Mailbox), and the record must describe the Mail the Pokemon holds.
 static bool8 IsPartyMailRecord(u8 mailId, u16 heldItem)
@@ -91,7 +91,7 @@ void RepairStrandedPartyMail(void)
 bool8 MonHasMail(struct Pokemon *mon)
 {
     u16 heldItem = GetMonData(mon, MON_DATA_HELD_ITEM);
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
     if (ItemIsMail(heldItem) && IsPartyMailRecord(GetMonData(mon, MON_DATA_MAIL), heldItem))
 #else
     if (ItemIsMail(heldItem) && GetMonData(mon, MON_DATA_MAIL) != 0xFF)
@@ -213,7 +213,7 @@ u8 TakeMailFromMon2(struct Pokemon *mon)
     newHeldItem[0] = ITEM_NONE;
     newHeldItem[1] = ITEM_NONE << 8;
     newMailId = 0xFF;
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
     if (!MonHasMail(mon))
         return 0xFF;
 #endif

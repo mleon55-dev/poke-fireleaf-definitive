@@ -777,7 +777,7 @@ AI_CheckViability::
 
 @ BUG: Dream Eater and Nightmare are the sleeper's opponent's moves, but the target's moves are checked
 AI_CV_Sleep::
-.ifdef EARTHBROWN
+.ifdef FIRELEAF_DEFINITIVE
 	if_has_move_with_effect AI_USER, EFFECT_DREAM_EATER, AI_CV_SleepEncourageSlpDamage
 	if_has_move_with_effect AI_USER, EFFECT_NIGHTMARE, AI_CV_SleepEncourageSlpDamage
 .else
@@ -2067,7 +2067,7 @@ AI_CV_Protect_End::
 
 @ BUG: Foresight acts on the target's Ghost typing and evasion, but the user's are read
 AI_CV_Foresight::
-.ifdef EARTHBROWN
+.ifdef FIRELEAF_DEFINITIVE
 	get_target_type1
 	if_equal TYPE_GHOST, AI_CV_Foresight2
 	get_target_type2
@@ -2349,7 +2349,7 @@ AI_CV_SemiInvulnerable2::
 	if_status2 AI_TARGET, STATUS2_CURSED, AI_CV_SemiInvulnerable_TryEncourage
 	if_status3 AI_TARGET, STATUS3_LEECHSEED, AI_CV_SemiInvulnerable_TryEncourage
 	get_weather
-.ifdef EARTHBROWN
+.ifdef FIRELEAF_DEFINITIVE
 	if_equal AI_WEATHER_HAIL, AI_CV_SemiInvulnerable_CheckIceType
 	if_equal AI_WEATHER_SANDSTORM, AI_CV_SemiInvulnerable_CheckSandstormTypes
 .else
@@ -2424,7 +2424,7 @@ AI_CV_Hail_End::
 
 @ BUG: Facade score is increased if the target is statused, but should be if the user is. Replace AI_TARGET with AI_USER
 AI_CV_Facade::
-.ifdef EARTHBROWN
+.ifdef FIRELEAF_DEFINITIVE
 	@ Same battler and statuses as BattleScript_EffectFacade
 	if_not_status AI_USER, STATUS1_POISON | STATUS1_BURN | STATUS1_PARALYSIS | STATUS1_TOXIC_POISON, AI_CV_Facade_End
 .else

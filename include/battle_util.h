@@ -81,7 +81,7 @@ u8 DoFieldEndTurnEffects(void);
 u8 DoBattlerEndTurnEffects(void);
 bool8 HandleWishPerishSongOnTurnEnd(void);
 bool8 HandleFaintedMonActions(void);
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
 bool32 TryCureStatusInScript(void);
 bool32 TryCureStatusOnEntry(void);
 #endif

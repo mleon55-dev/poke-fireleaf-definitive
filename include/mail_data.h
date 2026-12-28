@@ -14,7 +14,7 @@ void TakeMailFromMon(struct Pokemon *mon);
 void ClearMailItemId(u8 mailId);
 u8 TakeMailFromMon2(struct Pokemon *mon);
 bool8 ItemIsMail(u16 itemId);
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
 bool8 HasFreePartyMailRecord(void);
 void ClearUnbackedMailId(struct Pokemon *mon);
 void RepairStrandedPartyMail(void);

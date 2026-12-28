@@ -55,8 +55,8 @@ VermilionCity_EventScript_FerrySailor::
 	end
 
 VermilionCity_EventScript_CheckHasMysticTicket::
-.ifdef EARTHBROWN
-.if EARTHBROWN_MYSTIC_TICKET == 0
+.ifdef FIRELEAF_DEFINITIVE
+.if FIRELEAF_DEFINITIVE_MYSTIC_TICKET == 0
 	goto EventScript_SetResultFalse
 .endif
 .endif

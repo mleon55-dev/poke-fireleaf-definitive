@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Icefall Cave cracked ice test: stock FireRed 1.1 (control) and EarthBrown.
 
-Build both first (make compare_firered_rev1; make earthbrown). Each scenario
+Build both first (make compare_firered_rev1; make fireleafdefinitive). Each scenario
 starts a new game with no save file in its own folder, warps to Icefall Cave 1F
 and drives the ice with held buttons. Wild encounters are started by the game's
 own check, with only its Random() rolls chosen (see icefall_test.lua). The
@@ -11,7 +11,7 @@ A scenario passes when the ice, flags, player position and map are what an
 uninterrupted crossing gives, and the player can still move and fall.
 
 To run an older EarthBrown build, keep its .gba, .elf and .map in a folder and
-pass its path without extension, e.g. --roms build/icefall-test/prefix/pokeearthbrown
+pass its path without extension, e.g. --roms build/icefall-test/prefix/pokefireleafdefinitive_firered
 
 mGBA's autorun entry lives in qt.ini next to the executable. To run while
 another mGBA test is running, point --mgba at a private portable copy.
@@ -139,7 +139,7 @@ def main():
     parser.add_argument("--msys", default=r"C:\msys64")
     parser.add_argument("--workdir", default=str(REPO / "build" / "icefall-test"),
                         help="must be outside %%TEMP%%, or mGBA stops on a warning dialog")
-    parser.add_argument("--roms", nargs="+", default=["pokefirered_rev1", "pokeearthbrown"])
+    parser.add_argument("--roms", nargs="+", default=["pokefirered_rev1", "pokefireleafdefinitive_firered"])
     parser.add_argument("--scenarios", nargs="+", default=SCENARIOS, choices=SCENARIOS)
     parser.add_argument("--timeout", type=int, default=300, help="seconds per mGBA run")
     parser.add_argument("--verbose", action="store_true", help="print the state at each battle and check")

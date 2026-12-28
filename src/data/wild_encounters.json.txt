@@ -30,25 +30,12 @@
 #ifdef FIRERED
 {% endif %}
 {% if existsIn(encounter, "land_mons") %}
-{% if existsIn(encounter, "earthbrown_land_mons") %}
-#ifdef EARTHBROWN
-const struct WildPokemon {{ encounter.base_label }}_LandMons[] =
-{
-## for wild_mon in encounter.earthbrown_land_mons.mons
-    { {{ wild_mon.min_level }}, {{ wild_mon.max_level }}, {{ wild_mon.species }} },
-## endfor
-};
-#else
-{% endif %}
 const struct WildPokemon {{ encounter.base_label }}_LandMons[] =
 {
 ## for wild_mon in encounter.land_mons.mons
     { {{ wild_mon.min_level }}, {{ wild_mon.max_level }}, {{ wild_mon.species }} },
 ## endfor
 };
-{% if existsIn(encounter, "earthbrown_land_mons") %}
-#endif
-{% endif %}
 
 const struct WildPokemonInfo {{ encounter.base_label }}_LandMonsInfo = { {{encounter.land_mons.encounter_rate}}, {{ encounter.base_label }}_LandMons };
 {% endif %}

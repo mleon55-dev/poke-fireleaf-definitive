@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Status-curing Ability on entry: stock FireRed 1.1 against EarthBrown.
 
-Build both first (make compare_firered_rev1; make earthbrown). Each case starts a
+Build both first (make compare_firered_rev1; make fireleafdefinitive). Each case starts a
 new game with no save file, so no existing save is read or written, then fights
 one scripted wild battle through the ordinary menus.
 
@@ -20,7 +20,7 @@ from before the fix have no helpers, so there is nothing to check on them.
 
 To run the build from before the fix, keep its .gba and .elf in a folder and
 pass its path without extension. It is judged as EarthBrown, so it should fail:
-    --roms pokefirered_rev1 build/abilitycure-test/prefix/pokeearthbrown pokeearthbrown
+    --roms pokefirered_rev1 build/abilitycure-test/prefix/pokefireleafdefinitive_firered pokefireleafdefinitive_firered
 """
 import argparse
 import bisect
@@ -169,7 +169,7 @@ def cursor_checks(rom, scenario, sites, calls):
         return [], ""
     if not sites:
         # Only a build from before the fix may lack the helpers.
-        missing = ["no cure helpers found"] if rom == "pokeearthbrown" else []
+        missing = ["no cure helpers found"] if rom == "pokefireleafdefinitive_firered" else []
         return missing, " cursor=no-helpers"
     problems, reached = [], set()
     for site, flag, before, after in calls:
@@ -232,7 +232,7 @@ def describe(record, battler):
 
 def judge(kind, scenario, records, result):
     battler, species, stock, fixed = CASES[scenario]
-    status, ability, item = fixed if kind == "earthbrown" and fixed else stock
+    status, ability, item = fixed if kind == "fireleafdefinitive" and fixed else stock
     problems = []
     sampled = [i for i, r in enumerate(records)
                if r["kind"] != "msg" and r["mons"][battler]["species"] == species]
@@ -250,7 +250,7 @@ def judge(kind, scenario, records, result):
 
     before = [r["text"] for r in records[:first] if r["kind"] == "msg"]
     said_cured = any("cured its" in text for text in before)
-    cures_now = bool(kind == "earthbrown" and fixed) or scenario in STOCK_CURES_ON_ENTRY
+    cures_now = bool(kind == "fireleafdefinitive" and fixed) or scenario in STOCK_CURES_ON_ENTRY
     if said_cured != cures_now:
         problems.append(f"cure message before the Pokemon was active: {said_cured}, wanted {cures_now}")
     if scenario.startswith(("trace", "link-trace", "control-trace")) and not any("TRACED" in t for t in before):
@@ -295,7 +295,7 @@ def compare(scenario, kind, seen, stock):
     if CASES[scenario][3] is None and seen["states"] != stock["states"]:
         problems.append(f"RNG state differs from stock: {seen['states']} vs {stock['states']}")
     # The paralyzed lead is four times slower, so stock lets the foe move first.
-    elif kind == "earthbrown" and scenario == "lead":
+    elif kind == "fireleafdefinitive" and scenario == "lead":
         if (stock["order"][:1], seen["order"][:1]) != ("1", "0"):
             problems.append(f"first mover: stock {stock['order'][:1]}, EarthBrown {seen['order'][:1]}, "
                             "wanted 1 and 0")
@@ -304,7 +304,7 @@ def compare(scenario, kind, seen, stock):
 
 def run(args, work, rom, scenario, stub, syms):
     sym, functions, (helpers, sites) = syms
-    kind = "earthbrown" if Path(rom).name == "pokeearthbrown" else "stock"
+    kind = "fireleafdefinitive" if Path(rom).name == "pokefireleafdefinitive_firered" else "stock"
     folder = work / f"{rom.replace('/', '_').replace(chr(92), '_')}-{scenario}"
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir()
@@ -352,7 +352,7 @@ def main():
     parser.add_argument("--msys", default=r"C:\msys64")
     parser.add_argument("--workdir", default=str(REPO / "build" / "abilitycure-test"),
                         help="must be outside %%TEMP%%, or mGBA stops on a warning dialog")
-    parser.add_argument("--roms", nargs="+", default=["pokefirered_rev1", "pokeearthbrown"],
+    parser.add_argument("--roms", nargs="+", default=["pokefirered_rev1", "pokefireleafdefinitive_firered"],
                         help="stock must come first: the others are compared with it")
     parser.add_argument("--scenarios", nargs="+", default=list(CASES), choices=list(CASES))
     parser.add_argument("--timeout", type=int, default=240, help="seconds per mGBA run")

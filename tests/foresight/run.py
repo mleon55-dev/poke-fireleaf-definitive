@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Foresight's trainer AI score: stock FireRed 1.1, pre-fix and fixed EarthBrown.
 
-Build stock and EarthBrown first (make compare_firered_rev1; make earthbrown).
+Build stock and EarthBrown first (make compare_firered_rev1; make fireleafdefinitive).
 Each run starts a new game with no save file and fights a trainer battle. The
 fixture, injected state and roll setup are described in foresight_ai_test.lua.
 
@@ -15,7 +15,7 @@ more, else no change. AI_CBM_Foresight takes 10 from an identified target.
 
 To run the build from before the fix, keep its .gba and .elf in a folder and pass
 its path without extension with --prefix. Used by default when the files exist:
-    build/foresight-test/prefix/pokeearthbrown
+    build/foresight-test/prefix/pokefireleafdefinitive_firered
 
 mGBA runs from private copies of its folder under the work directory, so that
 other test runners changing the shared qt.ini do not affect this one.
@@ -348,7 +348,7 @@ def main():
     parser.add_argument("--workdir", default=str(REPO / "build" / "foresight-test"),
                         help="must be outside %%TEMP%%, or mGBA stops on a warning dialog")
     parser.add_argument("--stock", default="pokefirered_rev1")
-    parser.add_argument("--fixed", default="pokeearthbrown")
+    parser.add_argument("--fixed", default="pokefireleafdefinitive_firered")
     parser.add_argument("--prefix", help="pre-fix EarthBrown, path without extension")
     parser.add_argument("--scenarios", nargs="+", default=CASES, choices=CASES)
     parser.add_argument("--jobs", type=int, default=3, help="mGBA instances at once")
@@ -358,7 +358,7 @@ def main():
     work = Path(args.workdir)
     work.mkdir(parents=True, exist_ok=True)
     prefix = args.prefix
-    default = "build/foresight-test/prefix/pokeearthbrown"
+    default = "build/foresight-test/prefix/pokefireleafdefinitive_firered"
     if not prefix and (REPO / f"{default}.gba").exists():
         prefix = default
     names = {"stock": args.stock, **({"prefix": prefix} if prefix else {}), "fixed": args.fixed}

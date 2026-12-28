@@ -77,10 +77,10 @@ INCLUDE_SCANINC_ARGS := $(INCLUDE_DIRS:%=-I %)
 
 O_LEVEL ?= 2
 CPPFLAGS := $(INCLUDE_CPP_ARGS) -Wno-trigraphs -D$(GAME_VERSION) -DREVISION=$(GAME_REVISION) -D$(GAME_LANGUAGE) -DMODERN=$(MODERN)
-ifeq ($(EARTHBROWN),1)
-  CPPFLAGS += -DEARTHBROWN
+ifeq ($(FIRELEAF_DEFINITIVE),1)
+  CPPFLAGS += -DFIRELEAF_DEFINITIVE
   # For assembly, including data/*.s, which is not given CPPFLAGS
-  ASFLAGS += --defsym EARTHBROWN=1
+  ASFLAGS += --defsym FIRELEAF_DEFINITIVE=1
 endif
 ifeq ($(MODERN),0)
   CPPFLAGS += -I tools/agbcc/include -I tools/agbcc -nostdinc -undef -std=gnu89
@@ -138,7 +138,7 @@ ALL_BUILDS := firered firered_rev1 firered_rev10 leafgreen leafgreen_rev1 leafgr
 ALL_BUILDS += $(ALL_BUILDS:%=%_modern)
 
 RULES_NO_SCAN += clean clean-assets tidy generated clean-generated
-.PHONY: all rom modern compare earthbrown $(ALL_BUILDS) $(ALL_BUILDS:%=compare_%)
+.PHONY: all rom modern compare fireleafdefinitive_firered fireleafdefinitive_leafgreen $(ALL_BUILDS) $(ALL_BUILDS:%=compare_%)
 .PHONY: $(RULES_NO_SCAN)
 
 infoshell = $(foreach line, $(shell $1 | sed "s/ /__SPACE__/g"), $(info $(subst __SPACE__, ,$(line))))
@@ -224,7 +224,7 @@ clean-assets:
 
 tidy:
 	$(RM) $(ALL_BUILDS:%=poke%{.gba,.elf,.map})
-	$(RM) pokeearthbrown{,_modern}{.gba,.elf,.map}
+	$(RM) pokefireleafdefinitive{,_modern}{.gba,.elf,.map}
 	$(RM) -r $(BUILD_DIR)
 
 # "friendly" target names for convenience sake
@@ -234,7 +234,8 @@ firered_switch:          ; @$(MAKE) GAME_VERSION=FIRERED GAME_REVISION=10
 leafgreen:              ; @$(MAKE) GAME_VERSION=LEAFGREEN
 leafgreen_rev1:         ; @$(MAKE) GAME_VERSION=LEAFGREEN GAME_REVISION=1
 leafgreen_switch:        ; @$(MAKE) GAME_VERSION=LEAFGREEN GAME_REVISION=10
-earthbrown:             ; @$(MAKE) GAME_VERSION=FIRERED GAME_REVISION=1 EARTHBROWN=1
+fireleafdefinitive_firered: ; @$(MAKE) GAME_VERSION=FIRERED GAME_REVISION=1 FIRELEAF_DEFINITIVE=1
+fireleafdefinitive_leafgreen: ; @$(MAKE) GAME_VERSION=LEAFGREEN GAME_REVISION=1 FIRELEAF_DEFINITIVE=1
 
 compare_firered:        ; @$(MAKE) GAME_VERSION=FIRERED COMPARE=1
 compare_firered_rev1:   ; @$(MAKE) GAME_VERSION=FIRERED GAME_REVISION=1 COMPARE=1

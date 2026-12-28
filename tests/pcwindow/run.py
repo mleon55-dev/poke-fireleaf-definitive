@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """PC storage menu window test: stock FireRed 1.1 (control) against EarthBrown.
 
-Build both first (make compare_firered_rev1; make earthbrown). Each ROM starts a
+Build both first (make compare_firered_rev1; make fireleafdefinitive). Each ROM starts a
 new game with no save file, so no existing save is read or written. The player
 opens the PC in Viridian's Pokemon Center with button presses and dismisses the
 storage menu with B, then with SEE YA!, many times. EarthBrown must release the
@@ -52,13 +52,13 @@ def symbols(args, rom):
 
 
 def run(args, work, rom, stub):
-    kind = "earthbrown" if rom == "pokeearthbrown" else "stock"
+    kind = "fireleafdefinitive" if rom == "pokefireleafdefinitive_firered" else "stock"
     folder = work / rom
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir()
     path = Path(shutil.copy(REPO / f"{rom}.gba", folder))
     log, script = folder / "run.log", work / "autorun.lua"
-    cycles = args.cycles if kind == "earthbrown" else args.control_cycles
+    cycles = args.cycles if kind == "fireleafdefinitive" else args.control_cycles
     table = ",".join(f"{k}={v}" for k, v in symbols(args, rom).items())
     cfg = (f"local CFG = {{kind='{kind}', cycles={cycles}, log=[[{log}]], dir=[[{folder.as_posix()}]], "
            f"stub={{{','.join(map(str, stub))}}}, sym={{{table}}}}}\n")
@@ -91,7 +91,7 @@ def run(args, work, rom, stub):
 
     wanted = {"b_cycles": cycles, "exit_cycles": cycles,
               "extra_windows_after_cycles": 2 * cycles if kind == "stock" else 0}
-    if kind == "earthbrown":
+    if kind == "fireleafdefinitive":
         # Every dismissal: the cycles, four box round trips, two reopenings.
         wanted |= {"extra_heap_after_cycles": 0, "reopened": 1, "dma_checks": 2 * cycles + 6}
     return [f"{k}={result.get(k)} wanted {v}" for k, v in wanted.items() if result.get(k) != str(v)], result
@@ -103,7 +103,7 @@ def main():
     parser.add_argument("--msys", default=r"C:\msys64")
     parser.add_argument("--workdir", default=str(REPO / "build" / "pcwindow-test"),
                         help="must be outside %%TEMP%%, or mGBA stops on a warning dialog")
-    parser.add_argument("--roms", nargs="+", default=["pokefirered_rev1", "pokeearthbrown"])
+    parser.add_argument("--roms", nargs="+", default=["pokefirered_rev1", "pokefireleafdefinitive_firered"])
     parser.add_argument("--cycles", type=int, default=40,
                         help="EarthBrown visits per dismissal method; more than the 32 window slots")
     parser.add_argument("--control-cycles", type=int, default=5,

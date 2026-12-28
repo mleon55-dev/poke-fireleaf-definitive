@@ -1621,7 +1621,7 @@ static void GiveItemToMon(struct Pokemon *mon, u16 item)
 {
     u8 itemBytes[2];
 
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
     ClearUnbackedMailId(mon);
 #endif
     if (ItemIsMail(item) == TRUE)
@@ -1642,7 +1642,7 @@ static u8 TryTakeMonItem(struct Pokemon *mon)
         return 0;
     if (AddBagItem(item, 1) == FALSE)
         return 1;
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
     ClearUnbackedMailId(mon);
 #endif
     item = ITEM_NONE;
@@ -2986,7 +2986,7 @@ static void SetPartyMonFieldSelectionActions(struct Pokemon *mons, u8 slotId)
     }
     if (GetMonData(&mons[1], MON_DATA_SPECIES) != SPECIES_NONE)
         AppendToList(sPartyMenuInternal->actions, &sPartyMenuInternal->numActions, CURSOR_OPTION_SWITCH);
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
     // Read and Take Mail need a record; otherwise offer the plain item menu.
     if (MonHasMail(&mons[slotId]))
 #else
@@ -3305,7 +3305,7 @@ static void Task_SlideSelectedSlotsOnscreen(u8 taskId)
         PutWindowTilemap(sPartyMenuBoxes[gPartyMenu.slotId].windowId);
         PutWindowTilemap(sPartyMenuBoxes[gPartyMenu.slotId2].windowId);
         ScheduleBgCopyTilemapToVram(0);
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
         // The slide steps copied out of these with the CPU. The copy scheduled
         // above reads BG0's own tilemap buffer, so nothing still needs them.
         Free(sSlot1TilemapBuffer);
@@ -3442,7 +3442,7 @@ void CB2_SelectBagItemToGive(void)
     GoToBagMenu(ITEMMENULOCATION_PARTY, OPEN_BAG_LAST, CB2_GiveHoldItem);
 }
 
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
 static const u8 sText_NoRoomForMail[] = _("There is no room for\nmore MAIL.{PAUSE_UNTIL_PRESS}");
 
 // Without a free record, writing Mail would use index MAIL_NONE, out of bounds.
@@ -3468,7 +3468,7 @@ void CB2_GiveHoldItem(void)
     {
         InitPartyMenu(gPartyMenu.menuType, KEEP_PARTY_LAYOUT, gPartyMenu.action, TRUE, PARTY_MSG_NONE, Task_TryCreateSelectionWindow, gPartyMenu.exitCallback);
     }
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
     else if (NoRoomForNewMail(gSpecialVar_ItemId))
     {
         InitPartyMenu(gPartyMenu.menuType, KEEP_PARTY_LAYOUT, gPartyMenu.action, TRUE, PARTY_MSG_NONE, Task_NoRoomForMail, gPartyMenu.exitCallback);
@@ -5498,7 +5498,7 @@ void CB2_ChooseMonToGiveItem(void)
 
 static void TryGiveItemOrMailToSelectedMon(u8 taskId)
 {
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
     if (NoRoomForNewMail(gPartyMenu.bagItem))
     {
         DisplayPartyMenuMessage(sText_NoRoomForMail, TRUE);
@@ -5691,7 +5691,7 @@ static void TryGiveMailToSelectedMon(u8 taskId)
     {
         DisplayPartyMenuMessage(gText_PkmnHoldingItemCantHoldMail, TRUE);
     }
-#ifdef EARTHBROWN
+#ifdef FIRELEAF_DEFINITIVE
     // Keep the Mailbox entry unless a party record really took it.
     else if (GiveMailToMon2(mon, mail) == 0xFF)
     {

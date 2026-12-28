@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Held-Mail consistency test: stock FireRed 1.1 (control) against EarthBrown.
 
-Build both first (make compare_firered_rev1; make earthbrown). Each mGBA run
+Build both first (make compare_firered_rev1; make fireleafdefinitive). Each mGBA run
 registers mail_test.lua as an autorun script in the portable mGBA folder's
 qt.ini, then restores that file. Saves are disposable, one folder per case.
 
@@ -36,7 +36,7 @@ sTradeAnim ZeroPlayerPartyMons ScriptGiveMon SetMonMoveSlot SetMonData GetMonDat
 CheckBagHasItem FlagSet Alloc TrySavingData ClearMailData GiveMailToMon MonHasMail TakeMailFromMon
 TakeMailFromMon2 CreateScriptedWildMon StartScriptedWildBattle BedroomPC Cmd_tryrecycleitem TradeMons
 StorePokemonInDaycare HandleInputChooseMove HandleInputChooseAction SavePlayerParty""".split()
-EARTHBROWN_ONLY = ["HasFreePartyMailRecord", "ClearUnbackedMailId", "RepairStrandedPartyMail"]
+FIRELEAF_DEFINITIVE_ONLY = ["HasFreePartyMailRecord", "ClearUnbackedMailId", "RepairStrandedPartyMail"]
 SCENARIOS = ["logic", "battle_mail", "battle_nugget", "menus", "invalid", "mailbox_full", "repair", "repair_import"]
 SAVED = ("battle_mail", "battle_nugget", "menus")
 
@@ -49,7 +49,7 @@ def symbols(args, rom):
                           capture_output=True, text=True).stdout
     found, actions = {}, []
     for parts in (line.split() for line in text.splitlines()):
-        if len(parts) != 3 or parts[2] not in SYMBOLS + EARTHBROWN_ONLY:
+        if len(parts) != 3 or parts[2] not in SYMBOLS + FIRELEAF_DEFINITIVE_ONLY:
             continue
         address, name = int(parts[0], 16), parts[2]
         if name == "HandleInputChooseAction":
@@ -59,7 +59,7 @@ def symbols(args, rom):
     # Several controllers have a static of this name; take the player's.
     player = [a for a in actions if a < found["HandleInputChooseMove"]]
     found["HandleInputChooseAction"] = max(player)
-    wanted = set(SYMBOLS) | (set(EARTHBROWN_ONLY) if rom == "pokeearthbrown" else set())
+    wanted = set(SYMBOLS) | (set(FIRELEAF_DEFINITIVE_ONLY) if rom == "pokefireleafdefinitive_firered" else set())
     missing = wanted - set(found)
     if missing:
         sys.exit(f"{rom}.elf is missing symbols: {sorted(missing)}")
@@ -257,7 +257,7 @@ def main():
     parser.add_argument("--workdir", default=str(REPO / "build" / "mail-test"),
                         help="must be outside %%TEMP%%, or mGBA stops on a warning dialog")
     parser.add_argument("--scenarios", nargs="+", default=SCENARIOS, choices=SCENARIOS)
-    parser.add_argument("--roms", nargs="+", default=["pokefirered_rev1", "pokeearthbrown"])
+    parser.add_argument("--roms", nargs="+", default=["pokefirered_rev1", "pokefireleafdefinitive_firered"])
     parser.add_argument("--timeout", type=int, default=300, help="seconds per mGBA run")
     args = parser.parse_args()
 
@@ -267,7 +267,7 @@ def main():
     failed = 0
     for rom in args.roms:
         sym = symbols(args, rom)
-        eb = rom == "pokeearthbrown"
+        eb = rom == "pokefireleafdefinitive_firered"
         for scenario in args.scenarios:
             if scenario == "repair_import" and not eb:
                 continue
