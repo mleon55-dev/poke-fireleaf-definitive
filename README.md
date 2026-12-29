@@ -7,8 +7,27 @@ A personal, vanilla-based FireRed and LeafGreen project. The original Kanto and 
 - Reviewed battle, AI, save, Mail, roamer, menu and overworld bug fixes, with mGBA regression tests in `tests/`.
 - Aurora and Mystic Tickets are awarded after the League. Existing completed saves receive missing tickets on Continue. Set `FIRELEAF_DEFINITIVE_MYSTIC_TICKET` to `0` in `include/constants/fireleafdefinitive.h` to disable the MysticTicket award and outbound Navel Rock travel. Existing ticket data and return travel remain intact.
 - The hidden Lava Cookie outside the S.S. Anne becomes one PP Max. Its collection flag stays the same.
-- Town Map island names use the correct visit flags. Altering Cave retains its retail encounter behavior.
+- Town Map island names use the correct visit flags.
+- Altering Cave offers all nine of its species offline in one pool. See [Altering Cave](#altering-cave).
 - The Nugget Bridge exploit remains available.
+
+## Altering Cave
+
+In both Definitive builds, the cave at Six Island has one always-available pool in its usual location, behind the usual Surf requirement. No event, clock or new save data is needed. Every slot is copied from the same slot of that species' original table, so each species and level combination exists in retail.
+
+| Species | Levels | Chance |
+| --- | --- | --- |
+| Stantler | 22 | 20% |
+| Pineco | 25 | 20% |
+| Houndour | 14 | 10% |
+| Teddiursa | 26 | 10% |
+| Aipom | 22 | 10% |
+| Shuckle (holds Berry Juice) | 24 | 10% |
+| Smeargle | 20 (4%), 26 (4%) | 8% |
+| Zubat | 16 (5%), 8 (1%) | 6% |
+| Mareep | 3 (5%), 11 (1%) | 6% |
+
+The original tables offer six levels per species. One table has only 12 slots, so this pool keeps a selection of them. The walking encounter rate is unchanged: 5 in FireRed and 7 in LeafGreen. The saved Mystery Event table choice is preserved but does not change these encounters; a save taken back to stock FireRed or LeafGreen uses it again. Stock builds keep the original behavior.
 
 ## Bug fixes
 

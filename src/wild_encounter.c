@@ -186,6 +186,9 @@ static u16 GetCurrentMapWildMonHeaderId(void)
         if (gWildMonHeaders[i].mapGroup == gSaveBlock1Ptr->location.mapGroup &&
             gWildMonHeaders[i].mapNum == gSaveBlock1Ptr->location.mapNum)
         {
+            // The first Altering Cave table of a Definitive build holds every
+            // species, so it is used whatever VAR_ALTERING_CAVE_WILD_SET says.
+#if !defined(FIRELEAF_DEFINITIVE)
             if (gSaveBlock1Ptr->location.mapGroup == MAP_GROUP(MAP_SIX_ISLAND_ALTERING_CAVE) &&
                 gSaveBlock1Ptr->location.mapNum == MAP_NUM(MAP_SIX_ISLAND_ALTERING_CAVE))
             {
@@ -195,6 +198,7 @@ static u16 GetCurrentMapWildMonHeaderId(void)
 
                 i += alteringCaveId;
             }
+#endif
 
             if (!UnlockedTanobyOrAreNotInTanoby())
                 break;
