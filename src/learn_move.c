@@ -16,6 +16,7 @@
 #include "strings.h"
 #include "constants/songs.h"
 #include "constants/moves.h"
+#include "constants/battle_move_effects.h"
 
 /*
  * Move relearner state machine
@@ -818,7 +819,13 @@ static void PrintMoveInfo(u16 move)
     u8 buffer[50];
     BlitMenuInfoIcon(2, gBattleMoves[move].type + 1, 1, 4);
 
-    if (gBattleMoves[move].power < 2)
+    // Spit Up's power depends on the Stockpile count, and Vital Throw skips the
+    // accuracy check (see AccuracyCalcHelper). Neither has a fixed number to show.
+    if (gBattleMoves[move].power < 2
+#ifdef FIRELEAF_DEFINITIVE
+     || gBattleMoves[move].effect == EFFECT_SPIT_UP
+#endif
+    )
     {
         PrintTextOnWindow(3, gText_ThreeHyphens, 1, 4, 0, 0);
     }
@@ -828,7 +835,11 @@ static void PrintMoveInfo(u16 move)
         PrintTextOnWindow(3, buffer, 1, 4, 0, 0);
     }
 
-    if (gBattleMoves[move].accuracy == 0)
+    if (gBattleMoves[move].accuracy == 0
+#ifdef FIRELEAF_DEFINITIVE
+     || gBattleMoves[move].effect == EFFECT_VITAL_THROW
+#endif
+    )
     {
         PrintTextOnWindow(3, gText_ThreeHyphens, 1, 18, 0, 1);
     }

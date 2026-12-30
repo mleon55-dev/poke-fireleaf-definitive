@@ -19,6 +19,7 @@
 #include "battle_main.h"
 #include "scanline_effect.h"
 #include "constants/moves.h"
+#include "constants/battle_move_effects.h"
 #include "dynamic_placeholder_text_util.h"
 #include "constants/region_map_sections.h"
 #include "region_map.h"
@@ -2291,12 +2292,22 @@ static void BufferMonMoveI(u8 i)
     sMonSkillsPrinterXpos->curPp[i] = GetRightAlignXpos_NDigits(2, sMonSummaryScreen->summary.moveCurPpStrBufs[i]);
     sMonSkillsPrinterXpos->maxPp[i] = GetRightAlignXpos_NDigits(2, sMonSummaryScreen->summary.moveMaxPpStrBufs[i]);
 
-    if (gBattleMoves[sMonSummaryScreen->moveIds[i]].power <= 1)
+    // Spit Up's power depends on the Stockpile count, and Vital Throw skips the
+    // accuracy check (see AccuracyCalcHelper). Neither has a fixed number to show.
+    if (gBattleMoves[sMonSummaryScreen->moveIds[i]].power <= 1
+#ifdef FIRELEAF_DEFINITIVE
+     || gBattleMoves[sMonSummaryScreen->moveIds[i]].effect == EFFECT_SPIT_UP
+#endif
+    )
         StringCopy(sMonSummaryScreen->summary.movePowerStrBufs[i], gText_ThreeHyphens);
     else
         ConvertIntToDecimalStringN(sMonSummaryScreen->summary.movePowerStrBufs[i], gBattleMoves[sMonSummaryScreen->moveIds[i]].power, STR_CONV_MODE_RIGHT_ALIGN, 3);
 
-    if (gBattleMoves[sMonSummaryScreen->moveIds[i]].accuracy == 0)
+    if (gBattleMoves[sMonSummaryScreen->moveIds[i]].accuracy == 0
+#ifdef FIRELEAF_DEFINITIVE
+     || gBattleMoves[sMonSummaryScreen->moveIds[i]].effect == EFFECT_VITAL_THROW
+#endif
+    )
         StringCopy(sMonSummaryScreen->summary.moveAccuracyStrBufs[i], gText_ThreeHyphens);
     else
         ConvertIntToDecimalStringN(sMonSummaryScreen->summary.moveAccuracyStrBufs[i], gBattleMoves[sMonSummaryScreen->moveIds[i]].accuracy, STR_CONV_MODE_RIGHT_ALIGN, 3);
