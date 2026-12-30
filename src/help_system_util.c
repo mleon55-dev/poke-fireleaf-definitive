@@ -33,9 +33,35 @@ static EWRAM_DATA u8 sInHelpSystem = 0;
 static EWRAM_DATA struct HelpSystemVideoState sVideoState = {0};
 EWRAM_DATA struct HelpSystemListMenu gHelpSystemListMenu = {0};
 EWRAM_DATA struct ListMenuItem gHelpSystemListMenuItems[52] = {0};
+#ifdef FIRELEAF_DEFINITIVE
+static EWRAM_DATA bool8 sMelodyPaused = FALSE;
+#endif
 
 static const u16 sTiles[] = INCBIN_U16("graphics/help_system/bg_tiles.4bpp");
 static const u16 sPals[] = INCBIN_U16("graphics/help_system/bg_tiles.gbapal");
+
+#ifdef FIRELEAF_DEFINITIVE
+// The Poke Flute and Jigglypuff melodies play on SE2 while their event waits a
+// fixed time. Help freezes that wait, so the melody has to be held with it.
+static bool8 IsEventMelodyPlaying(void)
+{
+    u32 status = gMPlayInfo_SE2.status;
+
+    if (!(status & MUSICPLAYER_STATUS_TRACK) || (status & MUSICPLAYER_STATUS_PAUSE))
+        return FALSE;
+    return gMPlayInfo_SE2.songHeader == gSongTable[MUS_POKE_FLUTE].header
+        || gMPlayInfo_SE2.songHeader == gSongTable[MUS_JIGGLYPUFF].header;
+}
+
+// SE_SELECT normally plays on SE2, which would replace a held melody.
+void HelpSystem_PlaySelectSE(void)
+{
+    if (sMelodyPaused)
+        MPlayStart(&gMPlayInfo_SE1, gSongTable[SE_SELECT].header);
+    else
+        PlaySE(SE_SELECT);
+}
+#endif
 
 u8 RunHelpSystemCallback(void)
 {
@@ -56,6 +82,9 @@ u8 RunHelpSystemCallback(void)
                 PlaySE(SE_HELP_ERROR);
                 return 0;
             }
+#ifdef FIRELEAF_DEFINITIVE
+            sMelodyPaused = IsEventMelodyPlaying();
+#endif
             m4aMPlayStop(&gMPlayInfo_SE1);
             m4aMPlayStop(&gMPlayInfo_SE2);
             PlaySE(SE_HELP_OPEN);
@@ -129,6 +158,10 @@ u8 RunHelpSystemCallback(void)
         break;
     case 8:
         RestoreCallbacks();
+#ifdef FIRELEAF_DEFINITIVE
+        if (sMelodyPaused)
+            m4aMPlayContinue(&gMPlayInfo_SE2);
+#endif
         sInHelpSystem = 0;
         sVideoState.state = 0;
         break;
@@ -649,12 +682,12 @@ s32 HelpSystem_GetMenuInput(void)
     }
     else if (JOY_NEW(A_BUTTON))
     {
-        PlaySE(SE_SELECT);
+        HelpSystem_PlaySelectSE();
         return gHelpSystemListMenu.sub.items[gHelpSystemListMenu.itemsAbove + gHelpSystemListMenu.cursorPos].index;
     }
     else if (JOY_NEW(B_BUTTON))
     {
-        PlaySE(SE_SELECT);
+        HelpSystem_PlaySelectSE();
         return -2;
     }
     else if (JOY_NEW(L_BUTTON | R_BUTTON))
@@ -664,25 +697,25 @@ s32 HelpSystem_GetMenuInput(void)
     else if (JOY_REPT(DPAD_UP))
     {
         if (!MoveCursor(1, 0))
-            PlaySE(SE_SELECT);
+            HelpSystem_PlaySelectSE();
         return -4;
     }
     else if (JOY_REPT(DPAD_DOWN))
     {
         if (!MoveCursor(1, 1))
-            PlaySE(SE_SELECT);
+            HelpSystem_PlaySelectSE();
         return -5;
     }
     else if (JOY_REPT(DPAD_LEFT))
     {
         if (!MoveCursor(7, 0))
-            PlaySE(SE_SELECT);
+            HelpSystem_PlaySelectSE();
         return -4;
     }
     else if (JOY_REPT(DPAD_RIGHT))
     {
         if (!MoveCursor(7, 1))
-            PlaySE(SE_SELECT);
+            HelpSystem_PlaySelectSE();
         return -5;
     }
     else

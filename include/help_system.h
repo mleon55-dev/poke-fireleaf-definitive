@@ -83,6 +83,11 @@ void HelpSystem_FillPanel1(void);
 void HelpSystem_InitListMenuController(struct HelpSystemListMenu *, u8, u8);
 void HelpSystem_SetInputDelay(u8);
 s32 HelpSystem_GetMenuInput(void);
+#ifdef FIRELEAF_DEFINITIVE
+void HelpSystem_PlaySelectSE(void);
+#else
+#define HelpSystem_PlaySelectSE() PlaySE(SE_SELECT)
+#endif
 void HS_UpdateMenuScrollArrows(void);
 
 void DecompressAndRenderGlyph(u8 fontId, u16 glyph, struct Bitmap *srcBlit, struct Bitmap *destBlit, u8 *destBuffer, u8 x, u8 y, u8 width, u8 height);

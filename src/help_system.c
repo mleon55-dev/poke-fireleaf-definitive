@@ -2300,7 +2300,7 @@ bool8 HelpSystemSubroutine_WelcomeWaitButton(struct HelpSystemListMenu * helpLis
 {
     if (JOY_NEW(A_BUTTON))
     {
-        PlaySE(SE_SELECT);
+        HelpSystem_PlaySelectSE();
         helpListMenu->state = 10;
     }
     return TRUE;
@@ -2437,7 +2437,7 @@ bool8 HelpMenuSubroutine_HelpItemWaitButton(struct HelpSystemListMenu * helpList
 {
     if (JOY_NEW(B_BUTTON) || JOY_NEW(A_BUTTON))
     {
-        PlaySE(SE_SELECT);
+        HelpSystem_PlaySelectSE();
         helpListMenu->state = 5;
         return TRUE;
     }
