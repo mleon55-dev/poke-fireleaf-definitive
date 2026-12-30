@@ -17,6 +17,7 @@
 #include "teachy_tv.h"
 #include "pokemon_storage_system.h"
 #include "party_menu.h"
+#include "pokemon_summary_screen.h"
 #include "data.h"
 #include "scanline_effect.h"
 #include "strings.h"
@@ -1567,7 +1568,11 @@ static void PrintMoveInfo(u16 itemId)
         TMCase_Print(WIN_MOVE_INFO, FONT_NORMAL_COPY_2, str, 7, 12, 0, 0, TEXT_SKIP_DRAW, COLOR_MOVE_INFO);
 
         // Print accuracy
+#ifdef FIRELEAF_DEFINITIVE
+        if (!MoveShowsAccuracy(move))
+#else
         if (gBattleMoves[move].accuracy == 0)
+#endif
             str = gText_ThreeHyphens;
         else
         {

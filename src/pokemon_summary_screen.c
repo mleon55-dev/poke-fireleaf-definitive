@@ -2253,6 +2253,49 @@ static void BufferMonMoves(void)
 
 #define GetRightAlignXpos_NDigits(a, b) ((6 * (a)) - StringLength((b)) * 6)
 
+#ifdef FIRELEAF_DEFINITIVE
+// Whether the move screens print the move table's accuracy. Retail prints it for
+// moves whose battle scripts never roll it; those show "---" instead.
+bool8 MoveShowsAccuracy(u16 move)
+{
+    switch (move)
+    {
+    case MOVE_ASSIST:
+    case MOVE_BLOCK:
+    case MOVE_CAMOUFLAGE:
+    case MOVE_CHARGE:
+    case MOVE_CONVERSION_2:
+    case MOVE_FOLLOW_ME:
+    case MOVE_GRUDGE:
+    case MOVE_HELPING_HAND:
+    case MOVE_IMPRISON:
+    case MOVE_INGRAIN:
+    case MOVE_MAGIC_COAT:
+    case MOVE_MEAN_LOOK:
+    case MOVE_MEMENTO:
+    case MOVE_MIMIC:
+    case MOVE_MUD_SPORT:
+    case MOVE_NIGHTMARE:
+    case MOVE_PAIN_SPLIT:
+    case MOVE_RECYCLE:
+    case MOVE_REFRESH:
+    case MOVE_ROLE_PLAY:
+    case MOVE_SKILL_SWAP:
+    case MOVE_SLACK_OFF:
+    case MOVE_SNATCH:
+    case MOVE_SOFT_BOILED:
+    case MOVE_SPIDER_WEB:
+    case MOVE_TAIL_GLOW:
+    case MOVE_WATER_SPORT:
+    case MOVE_WISH:
+    case MOVE_YAWN:
+        return FALSE;
+    }
+    // Vital Throw skips the roll too (see AccuracyCalcHelper).
+    return gBattleMoves[move].accuracy != 0 && gBattleMoves[move].effect != EFFECT_VITAL_THROW;
+}
+#endif
+
 static void BufferMonMoveI(u8 i)
 {
     if (i < 4)
@@ -2292,8 +2335,7 @@ static void BufferMonMoveI(u8 i)
     sMonSkillsPrinterXpos->curPp[i] = GetRightAlignXpos_NDigits(2, sMonSummaryScreen->summary.moveCurPpStrBufs[i]);
     sMonSkillsPrinterXpos->maxPp[i] = GetRightAlignXpos_NDigits(2, sMonSummaryScreen->summary.moveMaxPpStrBufs[i]);
 
-    // Spit Up's power depends on the Stockpile count, and Vital Throw skips the
-    // accuracy check (see AccuracyCalcHelper). Neither has a fixed number to show.
+    // Spit Up's power depends on the Stockpile count, so it has no fixed number.
     if (gBattleMoves[sMonSummaryScreen->moveIds[i]].power <= 1
 #ifdef FIRELEAF_DEFINITIVE
      || gBattleMoves[sMonSummaryScreen->moveIds[i]].effect == EFFECT_SPIT_UP
@@ -2303,11 +2345,11 @@ static void BufferMonMoveI(u8 i)
     else
         ConvertIntToDecimalStringN(sMonSummaryScreen->summary.movePowerStrBufs[i], gBattleMoves[sMonSummaryScreen->moveIds[i]].power, STR_CONV_MODE_RIGHT_ALIGN, 3);
 
-    if (gBattleMoves[sMonSummaryScreen->moveIds[i]].accuracy == 0
 #ifdef FIRELEAF_DEFINITIVE
-     || gBattleMoves[sMonSummaryScreen->moveIds[i]].effect == EFFECT_VITAL_THROW
+    if (!MoveShowsAccuracy(sMonSummaryScreen->moveIds[i]))
+#else
+    if (gBattleMoves[sMonSummaryScreen->moveIds[i]].accuracy == 0)
 #endif
-    )
         StringCopy(sMonSummaryScreen->summary.moveAccuracyStrBufs[i], gText_ThreeHyphens);
     else
         ConvertIntToDecimalStringN(sMonSummaryScreen->summary.moveAccuracyStrBufs[i], gBattleMoves[sMonSummaryScreen->moveIds[i]].accuracy, STR_CONV_MODE_RIGHT_ALIGN, 3);
