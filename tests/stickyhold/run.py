@@ -2,9 +2,9 @@
 """Sticky Hold knockout by Thief or Covet: stock FireRed/LeafGreen against FireLeaf Definitive.
 
 Build first (make compare_firered compare_firered_rev1 compare_leafgreen
-compare_leafgreen_rev1; make fireleafdefinitive). Each case starts a new game
-with no save file, so no existing save is read or written. The fixture is
-described in sticky_hold_test.lua.
+compare_leafgreen_rev1 fireleafdefinitive_firered fireleafdefinitive_leafgreen).
+Each case starts a new game with no save file, so no existing save is read or
+written. The fixture is described in sticky_hold_test.lua.
 
 Retail skips the faint step when Sticky Hold blocks the theft: the holder stays
 on screen at 0 HP and no "fainted" message prints. Stock is the control and must
@@ -19,12 +19,19 @@ Sticky Hold script also records which way the check went.
 Every verdict needs its records to be present and requires exact faint counts,
 friendship and HP, and exact differences from stock.
 
+The two-turn cases add Grudge and a mid-battle Ability change. They also need
+Meowth's moves and PP, both battlers' Abilities and items before and after the
+first turn, and the saved PP at the end. "-nogrudge" and "-noswap" are their
+controls.
+
 To run the build from before the fix, keep its .gba and .elf in a folder; the
 default is build/stickyhold-test/prefix/. It must behave as stock does.
 
 --work chooses where stub, runs/ and prefix/ live, so a new run can leave older
 logs alone. --replay judges the logs already under <work>/runs/ without
-building or starting anything. It also requires the pre-fix logs to fail the
+building or starting anything. An archive that has any two-turn case, or the
+note left when one is run, needs all of them; an older archive is judged on the
+single-turn cases it was made with. It also requires the pre-fix logs to fail the
 fixed expectations in the affected cases, and each in-memory edit of a fixed log
 to be rejected for its own reason.
 """
@@ -48,6 +55,7 @@ gBattlerControllerFuncs HandleInputChooseMove HandleInputChooseTarget gDisplayed
 gMultiUsePlayerCursor gTrainers gTrainerBattleOpponent_A HandleFaintedMonActions SetMoveEffect
 gBattleCommunication gSprites gMultiuseSpriteTemplate gBattlerSpriteIds gBattleOutcome gBattleResults
 gSpeciesInfo gSaveBlock2Ptr Cmd_openpartyscreen Random ZeroPlayerPartyMons ScriptGiveMon SetMonMoveSlot FlagSet
+gStatuses3
 StartTrainerBattle GetMonData3 Cmd_jumpifword Cmd_tryfaintmon gBattleTypeFlags gBattlescriptCurrInstr
 BattleScript_StickyHoldActivates BattleScript_MoveEnd""".split()
 BATTLE_TYPE_LINK = 1 << 1
@@ -59,19 +67,38 @@ CASES = ["thief-ko", "covet-ko", "thief-survive", "covet-survive", "thief-ko-pla
          "thief-ko-animsoff", "thief-ko-double", "thief-ko-double-plain", "thief-ko-dbond",
          "thief-ko-dbond-plain", "enemy-thief-ko", "enemy-thief-ko-plain", "trick-sticky",
          "knockoff-sticky"]
+# Meowth takes one turn before the move under test.
+TWO_TURN_CASES = [f"{move}-ko-{what}" for move in ("thief", "covet")
+                  for what in ("grudge", "nogrudge", "swap", "noswap")]
+TWO_TURN_NOTE = "two-turn-cases.txt"
 NUGGET, PEARL, STICKY_HOLD = 110, 106, 60
+STENCH, PICKUP, STATUS3_GRUDGE = 1, 53, 1 << 14
+SPLASH, BODY_SLAM, SKILL_SWAP = 150, 34, 285
+MOVE_IDS = {"thief": 168, "covet": 343}
+MAX_PP = {168: 10, 343: 40, SPLASH: 40, BODY_SLAM: 15, SKILL_SWAP: 10}
 REV0_CASES = ["thief-ko", "covet-ko", "enemy-thief-ko", "thief-ko-plain"]  # archived for retail 1.0
 END_KEYS = {f"party{slot}_{field}" for slot in (0, 1) for field in ("item", "exp", "friendship", "hp")} | {
     "outcome", "playerFaints", "foeFaints"}
 FULL_HP = 106  # the level 50 Meowth
 
 
+def sticky_case(name):
+    """Cases where Sticky Hold blocks the theft."""
+    return not name.endswith(("-plain", "-noswap")) and name != "thief-ko-noitem"
+
+
 def affected(name):
     """Cases where retail loses the faint step."""
-    return not name.endswith("-plain") and name not in SURVIVE and name != "thief-ko-noitem"
+    return sticky_case(name) and name not in SURVIVE
 
 
-LINK_CASES = [f"link-{name}" for name in CASES if affected(name)]
+def end_keys(name):
+    if name not in TWO_TURN_CASES:
+        return END_KEYS
+    return END_KEYS | {f"party0_pp{slot}" for slot in (1, 2, 3)}
+
+
+LINK_CASES = [f"link-{name}" for name in CASES + TWO_TURN_CASES if affected(name)]
 
 
 def symbols(args, rom):
@@ -105,7 +132,7 @@ def parse(log):
 
 
 def parse_text(text):
-    result = {"msgs": [], "state": {}, "sprites": {}, "end": {}, "guard": [], "faintstep": []}
+    result = {"msgs": [], "state": {}, "sprites": {}, "pp": {}, "end": {}, "guard": [], "faintstep": []}
     for line in text.splitlines():
         kind, *fields = line.split("|")
         if kind == "msg":
@@ -115,6 +142,8 @@ def parse_text(text):
         elif kind == "sprites":
             drawn = [tuple(int(v) for v in s.split(":")) for s in fields[2].split()]
             result["sprites"][fields[0]] = (int(fields[1]), drawn, [int(v) for v in fields[3].split(",")])
+        elif kind == "pp":
+            result["pp"][fields[0]] = [tuple(int(v) for v in f.split(",")) for f in fields[1:]]
         elif kind == "after":
             result["after"] = [int(v) for v in fields]
         elif kind in ("guard", "faintstep"):
@@ -151,7 +180,7 @@ def missing_records(kind, name, seen):
     lost_faint = affected(name) and kind != "fixed"
     tags = ["before"]
     if name != "thief-ko-noitem":
-        tags.append("stole" if name.endswith("-plain") else "sticky")
+        tags.append("sticky" if sticky_case(name) else "stole")
     if name not in SURVIVE:
         tags.append("exp")
         if not lost_faint:
@@ -164,19 +193,74 @@ def missing_records(kind, name, seen):
     if name.startswith("enemy"):
         tags.append("replace")
     missing += [f"sprites|{tag}" for tag in tags if tag not in seen["sprites"]]
+    if name in TWO_TURN_CASES:
+        missing += [] if "setup" in seen["state"] else ["state|setup"]
+        missing += [f"pp|{tag}" for tag in ("before", "setup", "after") if tag not in seen["pp"]]
+        if name.endswith("grudge"):
+            missing += [] if "grudge" in seen else ["grudge"]
     missing += [record for record in ("started", "after", "done") if record not in seen]
     if name in SURVIVE:
         missing += [] if "done-turn" in seen else ["done-turn"]
     else:
-        missing += [f"end|{key}" for key in sorted(END_KEYS - set(seen["end"]))]
+        missing += [f"end|{key}" for key in sorted(end_keys(name) - set(seen["end"]))]
     return missing
+
+
+def judge_two_turn(kind, name, seen):
+    """PP, Abilities, items and messages across the first turn and the knockout."""
+    move = MOVE_IDS[name.split("-")[0]]
+    grudge, swap, noswap = (name.endswith(f"-{what}") for what in ("grudge", "swap", "noswap"))
+    drained = grudge and kind == "fixed"
+    swaps = name.endswith(("-swap", "-noswap"))
+    third = SKILL_SWAP if swaps else BODY_SLAM
+    setup_slot, finisher = (2 if swap else 1), (0 if swaps else 2)
+    problems = []
+
+    def require(what, got, wanted):
+        if got != wanted:
+            problems.append(f"{what} {got}, wanted {wanted}")
+
+    # (move, PP) in each of Meowth's slots, and then in the saved party.
+    moves = [move, SPLASH, third]
+    before = [MAX_PP[m] for m in moves]
+    setup = list(before)
+    setup[setup_slot] -= 1
+    after = list(setup)
+    after[0] = 0 if drained else after[0] - 1
+    for tag, wanted in (("before", before), ("setup", setup), ("after", after)):
+        require(f"moves and PP, {tag}", seen["pp"][tag], list(zip(moves, wanted)) + [(0, 0)])
+    saved = list(after)
+    saved[finisher] -= 1  # one more attack finishes the battle
+    require("saved move PP", [seen["end"][f"party0_pp{slot}"] for slot in (1, 2, 3)], saved)
+
+    # (Ability, item) of Meowth and of the holder before and after the first turn.
+    if swaps:
+        start = [(STICKY_HOLD, 0), (STENCH, NUGGET)]
+    else:
+        start = [(PICKUP, 0), (STICKY_HOLD, NUGGET)]
+    turned = [(STENCH, 0), (STICKY_HOLD, NUGGET)] if swap else start
+    for tag, wanted in (("before", start), ("setup", turned)):
+        got = [(row[2], row[1]) for row in seen["state"][tag][:2]]
+        require(f"(Ability, item) of Meowth and holder, {tag}", got, wanted)
+    require("holder Ability after the move", seen["state"]["after"][1][2], turned[1][0])
+    require("saved item of Meowth", seen["end"]["party0_item"], NUGGET if noswap else 0)
+
+    require("Skill Swap messages", count(seen, "swapped abilities"), int(swap))
+    require("theft messages", count(seen, "stole"), int(noswap))
+    require("Grudge set up", count(seen, "bear a GRUDGE"), int(grudge))
+    text = f"MEOWTH's {name.split('-')[0].upper()} lost all its PP due to the GRUDGE!"
+    require(f"'{text}' printed", sum(m == text for m in seen["msgs"]), int(drained))
+    require("Grudge messages of any kind", count(seen, "due to the GRUDGE"), int(drained))
+    if "grudge" in seen:
+        require("holder's Grudge flag before the move", bool(int(seen["grudge"]) & STATUS3_GRUDGE), grudge)
+    return problems
 
 
 def judge(kind, name, seen):
     fixed = kind == "fixed"
     holder = 0 if name.startswith("enemy") else 1
     thief = 1 - holder
-    sticky = not name.endswith("-plain") and name != "thief-ko-noitem"
+    sticky = sticky_case(name)
     survive = name in SURVIVE
     lost_faint = affected(name) and not fixed
     if "error" in seen:
@@ -254,6 +338,11 @@ def judge(kind, name, seen):
 
     detail.insert(0, f"hp_after={seen['after'][holder]} items={items} "
                      f"sticky={count(seen, 'STICKY HOLD made')} fainted={fainted}")
+    if name in TWO_TURN_CASES:
+        problems += judge_two_turn(kind, name, seen)
+        states = seen["state"]
+        detail.insert(1, f"ability={states['before'][1][2]}>{states['setup'][1][2]} "
+                         f"pp={seen['pp']['setup'][0][1]}>{seen['pp']['after'][0][1]}>{seen['end']['party0_pp1']}")
     return problems, " ".join(detail)
 
 
@@ -265,13 +354,16 @@ def knockout_changes(name):
                 "party0_exp": -252, "party1_exp": 60}
     if name.startswith("enemy"):
         return {"playerFaints": 1, "party0_friendship": -5}
+    if name.endswith("-grudge"):
+        # The move keeps one PP short of full in retail and has none here.
+        return {"foeFaints": 1, "party0_pp1": 1 - MAX_PP[MOVE_IDS[name.split("-")[0]]]}
     return {"foeFaints": 1}
 
 
 def compare(kind, name, seen, stock):
     """A Definitive build against the matching stock game."""
     changed = kind == "fixed" and affected(name)
-    keys = set() if name in SURVIVE else END_KEYS
+    keys = set() if name in SURVIVE else end_keys(name)
     if "after" not in stock or set(stock["end"]) != keys:
         return ["the stock control lacks records"]
     problems = []
@@ -307,6 +399,23 @@ def drop(start):
         kept = [line for line in lines if not line.startswith(start)]
         assert len(kept) < len(lines), f"no record begins with {start}"
         return "\n".join(kept)
+    return edit
+
+
+def number(start, column, part, old, new):
+    """An edit of one value: the part-th comma-separated number in the column-th
+    field of the one record that begins with start."""
+    def edit(text):
+        lines = text.splitlines()
+        found = [i for i, line in enumerate(lines) if line.startswith(start)]
+        assert len(found) == 1, f"{len(found)} records begin with {start}"
+        fields = lines[found[0]].split("|")
+        parts = fields[column].split(",")
+        assert parts[part] == str(old), f"{start}: {parts[part]} there, not {old}"
+        parts[part] = str(new)
+        fields[column] = ",".join(parts)
+        lines[found[0]] = "|".join(fields)
+        return "\n".join(lines)
     return edit
 
 
@@ -360,6 +469,47 @@ MUTATIONS = [
 ]
 
 
+# The same for the two-turn cases. In a state record field 2 is Meowth and 3 the
+# holder, each "hp,item,ability,species". In a pp record field 2 is the first move.
+TWO_TURN_MUTATIONS = [
+    ("remove PP after the move", "thief-ko-grudge", drop("pp|after|"), "missing records: pp|after"),
+    ("remove PP after first turn", "covet-ko-nogrudge", drop("pp|setup|"), "missing records: pp|setup"),
+    ("remove saved PP", "thief-ko-grudge", drop("end|party0_pp1="), "missing records: end|party0_pp1"),
+    ("remove Grudge flag", "covet-ko-grudge", drop("grudge|"), "missing records: grudge"),
+    ("remove state after change", "thief-ko-swap", drop("state|setup|"), "missing records: state|setup"),
+    ("remove theft sprites", "covet-ko-noswap", drop("sprites|stole|"), "missing records: sprites|stole"),
+    ("Thief not drained", "thief-ko-grudge", number("pp|after|", 2, 1, 0, 9), "moves and PP, after"),
+    ("Covet not drained", "covet-ko-grudge", number("pp|after|", 2, 1, 0, 39), "moves and PP, after"),
+    ("drain without Grudge", "thief-ko-nogrudge", number("pp|after|", 2, 1, 9, 0), "moves and PP, after"),
+    ("short PP at the start", "thief-ko-grudge", number("pp|before|", 2, 1, 10, 1), "moves and PP, before"),
+    ("wrong saved PP, Grudge", "covet-ko-grudge", change("end|party0_pp1=0", "end|party0_pp1=39"),
+     "saved move PP"),
+    ("wrong saved PP, control", "covet-ko-nogrudge", change("end|party0_pp1=39", "end|party0_pp1=0"),
+     "saved move PP"),
+    ("remove Grudge drain message", "thief-ko-grudge", drop("msg|MEOWTH's THIEF lost all"),
+     "printed 0, wanted 1"),
+    ("Grudge flag clear", "thief-ko-grudge", change("grudge|16384", "grudge|0"), "Grudge flag before the move"),
+    ("Sticky Hold from the start", "thief-ko-swap", number("state|before|", 3, 2, 1, 60),
+     "(Ability, item) of Meowth and holder, before"),
+    ("Ability not gained", "covet-ko-swap", number("state|setup|", 3, 2, 60, 1),
+     "(Ability, item) of Meowth and holder, setup"),
+    ("control gains the Ability", "thief-ko-noswap", number("state|setup|", 3, 2, 1, 60),
+     "(Ability, item) of Meowth and holder, setup"),
+    ("Ability lost by the knockout", "thief-ko-swap", number("state|after|", 3, 2, 60, 1),
+     "holder Ability after the move"),
+    ("holder without item", "thief-ko-swap", number("state|setup|", 3, 1, 110, 0),
+     "(Ability, item) of Meowth and holder, setup"),
+    ("item stolen through Sticky Hold", "covet-ko-swap", number("state|after|", 2, 1, 0, 110),
+     "items (thief, holder)"),
+    ("control steals nothing", "thief-ko-noswap", number("state|after|", 2, 1, 110, 0),
+     "items (thief, holder)"),
+    ("control does not keep item", "covet-ko-noswap", change("end|party0_item=110", "end|party0_item=0"),
+     "saved item of Meowth"),
+    ("remove Skill Swap message", "thief-ko-swap", drop("msg|MEOWTH swapped abilities"),
+     "Skill Swap messages 0, wanted 1"),
+]
+
+
 def replay(work):
     """Judge the archived logs. Reads only; no ROM, ELF or emulator is used.
 
@@ -374,12 +524,20 @@ def replay(work):
             total.update(log.parent.name.encode() + log.read_bytes())
         return total.hexdigest()
 
+    two_turn = (work / TWO_TURN_NOTE).is_file() or any(
+        (runs / f"{label}-{game}{suffix}-{name}" / "run.log").is_file()
+        for label, suffix in (("stock", "_rev1"), ("prefix", ""), ("fixed", ""))
+        for game in ("firered", "leafgreen") for name in TWO_TURN_CASES)
+    local = CASES + (TWO_TURN_CASES if two_turn else [])
+    mutations = MUTATIONS + (TWO_TURN_MUTATIONS if two_turn else [])
+    if not two_turn:
+        print(f"older archive: the {len(TWO_TURN_CASES)} two-turn cases are not judged")
     before, failures, replayed = digest(), [], 0
     cases_passed = cases_total = negative_failed = negative_total = caught_total = 0
     for game in ("firered", "leafgreen"):
-        builds = (("stock 1.1", "stock", f"stock-{game}_rev1", CASES),
-                  ("pre-fix", "prefix", f"prefix-{game}", CASES),
-                  ("fixed", "fixed", f"fixed-{game}", CASES),
+        builds = (("stock 1.1", "stock", f"stock-{game}_rev1", local),
+                  ("pre-fix", "prefix", f"prefix-{game}", local),
+                  ("fixed", "fixed", f"fixed-{game}", local),
                   ("stock 1.0", "stock", f"stock-{game}", REV0_CASES))
         paths = {(build, name): runs / f"{label}-{name}" / "run.log"
                  for build, _, label, cases in builds for name in cases}
@@ -415,7 +573,7 @@ def replay(work):
 
         # The pre-fix logs held to the fixed expectations.
         checkable = []
-        for name in CASES:
+        for name in local:
             if ("pre-fix", name) not in logs:
                 skipped(f"pre-fix {name} judged as fixed", ("pre-fix", name))
                 continue
@@ -425,14 +583,14 @@ def replay(work):
         rejected = [name for name in checkable
                     if verdict("fixed", name, logs["pre-fix", name], logs.get(("stock 1.1", name)))]
         wanted = [name for name in checkable if affected(name)]
-        negative_total += sum(map(affected, CASES))
+        negative_total += sum(map(affected, local))
         negative_failed += len([name for name in rejected if affected(name)])
         print(f"{game:<10} pre-fix judged as fixed: {len(rejected)} fail ({', '.join(rejected)})")
         if rejected != wanted:
             failures.append(f"{game}: pre-fix judged as fixed failed {rejected}, wanted {wanted}")
 
         caught = 0
-        for what, name, mutate, reason in MUTATIONS:
+        for what, name, mutate, reason in mutations:
             if ("fixed", name) not in logs:
                 skipped(f"mutation '{what}'", ("fixed", name))
                 continue
@@ -452,12 +610,12 @@ def replay(work):
             caught += 1
             print(f"{game:<10} {what:<30} {name:<16} rejected: {hit[0]}")
         caught_total += caught
-        print(f"{game:<10} mutations rejected for the intended reason: {caught}/{len(MUTATIONS)}")
+        print(f"{game:<10} mutations rejected for the intended reason: {caught}/{len(mutations)}")
 
     unchanged = digest() == before
     print(f"{replayed} archived cases replayed; logs {'unchanged' if unchanged else 'CHANGED'} (sha256 {before[:16]})")
     print(f"cases passed {cases_passed}/{cases_total}; pre-fix judged as fixed {negative_failed}/{negative_total} "
-          f"affected cases fail; mutations rejected {caught_total}/{2 * len(MUTATIONS)}")
+          f"affected cases fail; mutations rejected {caught_total}/{2 * len(mutations)}")
     if not unchanged:
         failures.append("an archived log changed during the replay")
     for failure in failures:
@@ -469,8 +627,7 @@ def replay(work):
 def guard_problems(build, linked, name, seen, table):
     """Which way the new script's link check went. Only a Definitive build has
     one, and only a case that reaches the Sticky Hold script evaluates it."""
-    sticky = not name.endswith("-plain") and name != "thief-ko-noitem"
-    if build != "fixed" or not sticky:
+    if build != "fixed" or not sticky_case(name):
         return ["a link check was recorded where none is expected"] if seen["guard"] else []
     if len(seen["guard"]) != 1:
         return [f"link check evaluated {len(seen['guard'])} times, wanted 1"]
@@ -531,8 +688,8 @@ def main():
     parser.add_argument("--revision", choices=("0", "1"), default="1", help="stock revision to compare with")
     parser.add_argument("--builds", nargs="+", default=["stock", "prefix", "fixed"],
                         choices=["stock", "prefix", "fixed"])
-    parser.add_argument("--scenarios", nargs="+", default=CASES, choices=CASES + LINK_CASES,
-                        help="default: the 20 local cases")
+    parser.add_argument("--scenarios", nargs="+", default=CASES + TWO_TURN_CASES,
+                        choices=CASES + TWO_TURN_CASES + LINK_CASES, help="default: the 28 local cases")
     parser.add_argument("--link-guard", action="store_true", help="also run the link-* branch cases")
     parser.add_argument("--timeout", type=int, default=300, help="seconds per mGBA run")
     parser.add_argument("--replay", action="store_true",
@@ -553,6 +710,8 @@ def main():
     if args.link_guard:
         args.scenarios = args.scenarios + [name for name in LINK_CASES if name not in args.scenarios]
     work.mkdir(parents=True, exist_ok=True)
+    if set(args.scenarios) & set(TWO_TURN_CASES):
+        (work / TWO_TURN_NOTE).write_text("This archive has two-turn cases; --replay needs all of them.\n")
     stub = build_stub(args, work)
     tables = {label: symbols(args, rom) for label, rom in roms.items()}
     failed = {label: 0 for label in roms}

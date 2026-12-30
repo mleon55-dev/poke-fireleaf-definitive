@@ -8,6 +8,14 @@
 -- and its control differ only in Ability. The knockout is chosen from the
 -- ordinary battle menus and the foes use their own controller.
 --
+-- "*-grudge" cases have Grimer use Grudge on the first turn, while Meowth
+-- Splashes, so Grudge is up when Meowth knocks it out on the second.
+-- "*-nogrudge" is the same with Grimer using Splash.
+--
+-- "*-swap" cases start with Grimer on Stench and Meowth given Sticky Hold in
+-- its species entry. On the first turn Meowth uses Skill Swap, so the game
+-- itself hands Grimer the Ability. "*-noswap" Splashes instead.
+--
 -- "enemy-*" cases swap the sides: the foe's Meowth steals from the player's
 -- Grimer. Retail lets a foe steal only in link, Battle Tower, e-Reader and
 -- secret base battles, so the opponent is flagged as a secret base for the
@@ -17,6 +25,8 @@
 --   msg|text                          each new battle message
 --   state|tag|hp,item,ability,species (x4)
 --   sprites|tag|holderStillDrawn|id:battler:species:x:y ...|owned ids
+--   pp|tag|move,pp (x4)               Meowth's moves; two-turn cases only
+--   grudge|holderStatuses3            before the move under test; Grudge cases
 --   after|hp0|hp1|hp2|hp3             as the move under test finishes
 --   end|key=value                     read back after the battle
 --   guard|flags|next|after|before     the Definitive script's link check: flags
@@ -33,7 +43,9 @@ local S = CFG.sym
 local MEOWTH, PIDGEY, RATTATA, GRIMER, SNORLAX = 52, 16, 19, 88, 143
 local SPLASH, THIEF, DESTINY_BOND, TRICK, KNOCK_OFF, COVET = 150, 168, 194, 271, 282, 343
 local BODY_SLAM = 34
-local STENCH, STICKY_HOLD = 1, 60
+local SKILL_SWAP, GRUDGE = 285, 288
+local STENCH, STICKY_HOLD, PICKUP = 1, 60, 53
+local MON_DATA_PP1 = 17
 local NUGGET, PEARL = 110, 106
 local FLAG_SYS_POKEMON_GET = 0x828
 local TRAINER_BEN, TRAINER_TWINS, TRAINER_SIZE = 89, 484, 0x28
@@ -78,6 +90,22 @@ local SCENARIOS = {
     ["trick-sticky"] = case {move = TRICK, held = PEARL, survive = true},
     ["knockoff-sticky"] = case {move = KNOCK_OFF, level = 100, survive = true},
 }
+-- Two-turn cases. "setup" is the move slot Meowth uses first, "third" its third
+-- move and "finisher" the slot it attacks with after the knockout.
+for name, move in pairs({["thief"] = THIEF, ["covet"] = COVET}) do
+    local grudge = {move = move, record = true, setup = 1, third = BODY_SLAM, finisher = 2}
+    local swap = {move = move, record = true, ability = STENCH, meowthAbility = STICKY_HOLD, third = SKILL_SWAP}
+    local function with(base, extra)
+        local t = {}
+        for k, v in pairs(base) do t[k] = v end
+        for k, v in pairs(extra) do t[k] = v end
+        return case(t)
+    end
+    SCENARIOS[name .. "-ko-grudge"] = with(grudge, {foeMove = GRUDGE})
+    SCENARIOS[name .. "-ko-nogrudge"] = with(grudge, {foeMove = SPLASH})
+    SCENARIOS[name .. "-ko-swap"] = with(swap, {setup = 2})
+    SCENARIOS[name .. "-ko-noswap"] = with(swap, {setup = 1})
+end
 local linked = CFG.scenario:sub(1, 5) == "link-"
 local scenario = assert(SCENARIOS[linked and CFG.scenario:sub(6) or CFG.scenario], "unknown scenario")
 local holderSlot = scenario.enemy and 0 or 1
@@ -139,6 +167,15 @@ local function logState(tag)
                                             emu:read8(mon(battler, 0x20)), emu:read16(mon(battler, 0)))
     end
     log("state", tag, table.unpack(fields))
+end
+
+local function logPP(tag)
+    local fields = {}
+    for slot = 0, 3 do
+        fields[#fields + 1] = string.format("%d,%d", emu:read16(mon(0, 0x0C + 2 * slot)),
+                                            emu:read8(mon(0, 0x24 + slot)))
+    end
+    log("pp", tag, table.unpack(fields))
 end
 
 -- Battle Pokemon sprites that are on screen: the ones built from the shared
@@ -250,6 +287,7 @@ local function setBreakpoints()
         end
         log("after", hp(0), hp(1), hp(2), hp(3))
         logState("after")
+        if scenario.record then logPP("after") end
     end, S.HandleFaintedMonActions)
 
     -- The player's forced replacement rebuilds the battle screen, so the
@@ -335,6 +373,12 @@ local function patchSpecies()
     assert(emu:read8(at) == STENCH and emu:read8(at + 1) == STICKY_HOLD, "unexpected Grimer Abilities")
     patchRom(at, scenario.ability)
     patchRom(at + 1, scenario.ability)
+    if scenario.meowthAbility then
+        at = S.gSpeciesInfo + SPECIES_INFO_SIZE * MEOWTH + ABILITIES
+        assert(emu:read8(at) == PICKUP and emu:read8(at + 1) == 0, "unexpected Meowth Abilities")
+        patchRom(at, scenario.meowthAbility)
+        patchRom(at + 1, scenario.meowthAbility)
+    end
 end
 
 local FOE_HOLDER_PARTY -- {species, level, item, move in all four slots}
@@ -342,7 +386,8 @@ local function foeParty()
     if scenario.enemy then
         return {{MEOWTH, 50, 0, scenario.move}, {RATTATA, 5, 0, SPLASH}}
     end
-    local holder = {GRIMER, scenario.level, scenario.item, scenario.dbond and DESTINY_BOND or SPLASH}
+    local holder = {GRIMER, scenario.level, scenario.item,
+                    scenario.foeMove or (scenario.dbond and DESTINY_BOND or SPLASH)}
     if scenario.double then
         return {holder, {RATTATA, 5, 0, SPLASH}, {RATTATA, 5, 0, SPLASH}}
     end
@@ -374,7 +419,7 @@ local function playerParty()
     if scenario.enemy then
         return {{GRIMER, scenario.level, scenario.item, {SPLASH, 0}}, {SNORLAX, 40, 0, {SPLASH, BODY_SLAM}}}
     end
-    local meowth = {MEOWTH, 50, scenario.held, {scenario.move, SPLASH}}
+    local meowth = {MEOWTH, 50, scenario.held, {scenario.move, SPLASH, scenario.third}}
     if scenario.double then return {meowth, {SNORLAX, 40, 0, {SPLASH, 0}}} end
     return {meowth, {PIDGEY, 40, 0, {THIEF, SPLASH}}}
 end
@@ -447,6 +492,7 @@ local function chooseMove(battler, slot, target)
     waitFor("move menu", 300, function() return controller(battler, "HandleInputChooseMove") end)
     press(LEFT) press(UP)
     if slot == 1 then press(RIGHT) end
+    if slot == 2 then press(DOWN) end
     press(A, 10)
     if not target then return end
     waitFor("target menu", 300, function() return controller(battler, "HandleInputChooseTarget") end)
@@ -479,6 +525,11 @@ local function finish()
     wait(180)
     shot("field")
     local function get(slot, field) return call("GetMonData3", S.gPlayerParty + slot * 100, field, 0) end
+    if scenario.record then
+        for move = 0, 2 do
+            log("end", string.format("party0_pp%d=%d", move + 1, get(0, MON_DATA_PP1 + move)))
+        end
+    end
     for slot = 0, 1 do
         log("end", string.format("party%d_item=%d", slot, get(slot, 12)))
         log("end", string.format("party%d_exp=%d", slot, get(slot, 25)))
@@ -500,6 +551,14 @@ local function play()
     if scenario.dbond then
         turn(1) -- Splash while the foe sets Destiny Bond
         assert(advance() == "menu", "no second menu")
+    end
+    if scenario.record then
+        logPP("before")
+        turn(scenario.setup)
+        assert(advance() == "menu", "no menu after the setup turn")
+        logState("setup")
+        logPP("setup")
+        if scenario.foeMove then log("grudge", emu:read32(S.gStatuses3 + 4 * holderSlot)) end
     end
     armed = true
     turn(0, 1)
@@ -526,7 +585,9 @@ local function play()
         elseif scenario.double then
             turn(0, hp(1) > 0 and 1 or 3)
         else
-            turn(0) -- Meowth's move, or Pidgey's Thief after a Destiny Bond
+            -- Meowth's move, or Pidgey's Thief after a Destiny Bond. Grudge
+            -- leaves the first slot empty, so those cases use the third.
+            turn(scenario.finisher or 0)
         end
         where = advance()
     end

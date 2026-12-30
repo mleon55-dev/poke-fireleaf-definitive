@@ -43,12 +43,15 @@ The following fixes are inherited from the reviewed EarthBrown work and enabled 
 | Delayed Ability status cure | Applies status-curing Abilities when a Pokémon enters battle, including lead and faint replacements. |
 | Multi-strike contact status | Prevents a contact Ability's status from leaking onto the defender after a multi-hit move. |
 | Disobedience side effects and damage | Clears the abandoned move's effects, power, type and damage modifiers when a disobedient Pokémon uses a random move. |
-| Vacant battler slots | Clears stale Abilities and held items after a faint, preventing Lightning Rod, Pressure, Plus, weather suppression and trapping effects from affecting the field. |
+| Lingering Lightning Rod and vacant battler slots | Clears stale Abilities and held items after a faint, preventing Lightning Rod, Pressure, Plus, weather suppression and trapping effects from affecting the field. |
 | Stale Special Defense in doubles | Refreshes the right-hand battler's Special Defense after leveling up. |
 | Foresight AI | Scores Foresight using the target's typing and evasion. |
 | Facade AI | Scores Facade using the attacker's status. |
 | Weather AI | Clears stale weather results and respects weather suppression when scoring the affected moves. |
 | Move-history AI | Tracks observed moves for the correct Pokémon, corrects weather and sleep-move scoring, and guards move effect, power and type lookups against unavailable moves. |
+| Sticky Hold knockout | Faints the holder after a blocked Thief or Covet knockout in local battles, including Grudge PP depletion. Tests also cover gaining Sticky Hold through Skill Swap. Link battles retain retail behavior. |
+| Focus Punch and Rage | Clears cancelled move selections when revisiting the other battler's choice in doubles, preserving the retail link path. |
+| Soft-Boiled | Fixes the egg-shell transparency during the field animation. |
 
 ### Saves, menus and the overworld
 
@@ -62,8 +65,15 @@ The following fixes are inherited from the reviewed EarthBrown work and enabled 
 | Four Island Day Care fence | Frees a player stranded behind the Day Care Man when he moves to the gate. This is a defensive fix. |
 | Fishing-area lookup bounds | Limits the Pokédex fishing-area search to the ten valid fishing slots. |
 | Town Map island names | Uses each island's own visit flag for Birth Island and Navel Rock. |
+| Thunder and Thunderbolt stuck audio | Prevents track initialization from leaving sound stuck, including during background-music fade-in. |
+| Help System melody | Handles melody playback and timing when opening and closing Help, including menu sounds and item fanfares. |
+| Opening and Pokédex text | Adds regression checks for the reviewed opening and Pokédex text. |
+| Celadon meeting location | Corrects the location displayed for Pokémon met at the department store. |
+| Move details | Corrects Vital Throw accuracy, Spit Up power and the accuracy display for 29 additional moves across the Summary, Move Relearner and TM Case where applicable. |
 
 The Icefall Cave cracked-ice interruption was investigated and closed as not reproduced. No game-code fix was made for it. The Nugget Bridge exploit is intentionally preserved.
+
+The Safari Zone bait and rock investigation and regression checks are documented in [the Safari behavior notes](docs/safari-bait-rock.md).
 
 ## Build
 

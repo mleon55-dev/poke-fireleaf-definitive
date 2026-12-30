@@ -3,6 +3,8 @@
 check that does not need it, and exit nonzero without a traceback.
 
 Works on a temporary copy of the archived logs; the originals are only read.
+Takes an older archive of single-turn cases, or one that also has the two-turn
+cases, and then removes some of those too.
 """
 import argparse
 import hashlib
@@ -15,26 +17,47 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORK = HERE.parents[1] / "build" / "stickyhold-test"
 
-# name: (logs removed, cases passed, pre-fix negatives, mutations rejected, text that must be printed)
+TWO_TURN_NOTE = "two-turn-cases.txt"
+TWO_TURN_CASES = [f"{move}-ko-{what}" for move in ("thief", "covet")
+                  for what in ("grudge", "nogrudge", "swap", "noswap")]
+# (logs, cases, pre-fix negatives, mutations) in a complete archive
+OLDER, CURRENT = (128, 128, 18, 44), (176, 176, 30, 90)
+
+# name: (logs removed, then what is lost: cases passed, pre-fix negatives,
+#        mutations rejected; text that must be printed)
 SCENARIOS = {
-    "nothing missing": ([], 128, 18, 44, []),
+    "nothing missing": ([], 0, 0, 0, []),
     "retail 1.1 used as a comparison": (
-        ["stock-firered_rev1-thief-ko"], 125, 18, 44,
+        ["stock-firered_rev1-thief-ko"], 3, 0, 0,
         ["skipped comparison of pre-fix thief-ko with stock 1.1",
          "skipped comparison of fixed thief-ko with stock 1.1",
          "skipped comparison in mutation 'remove foeFaints'"]),
-    "pre-fix": (["prefix-leafgreen-covet-ko"], 127, 17, 44,
+    "pre-fix": (["prefix-leafgreen-covet-ko"], 1, 1, 0,
                 ["skipped pre-fix covet-ko judged as fixed"]),
     "fixed, used by mutations": (
-        ["fixed-firered-thief-ko"], 127, 18, 36,
+        ["fixed-firered-thief-ko"], 1, 0, 8,
         ["skipped mutation 'remove foeFaints'", "skipped mutation 'retail foe faint count'"]),
-    "retail 1.0": (["stock-leafgreen-enemy-thief-ko"], 127, 18, 44,
+    "retail 1.0": (["stock-leafgreen-enemy-thief-ko"], 1, 0, 0,
                    ["skipped stock 1.0 enemy-thief-ko"]),
     "one of each": (
         ["stock-firered_rev1-thief-ko", "prefix-leafgreen-covet-ko", "fixed-leafgreen-thief-ko-dbond",
-         "stock-firered-thief-ko-plain"], 122, 17, 35,
+         "stock-firered-thief-ko-plain"], 6, 1, 9,
         ["skipped mutation 'remove Destiny Bond message'"]),
-    "whole archive": (None, 0, 0, 0, []),
+}
+# Added for a current archive. A two-turn log that is gone must still be asked for.
+TWO_TURN_SCENARIOS = {
+    "two-turn retail comparison": (
+        ["stock-firered_rev1-thief-ko-grudge"], 3, 0, 0,
+        ["skipped comparison of fixed thief-ko-grudge with stock 1.1",
+         "skipped comparison in mutation 'Thief not drained'"]),
+    "two-turn pre-fix": (["prefix-leafgreen-covet-ko-grudge"], 1, 1, 0,
+                         ["skipped pre-fix covet-ko-grudge judged as fixed"]),
+    "two-turn fixed, mutations": (
+        ["fixed-leafgreen-thief-ko-swap"], 1, 0, 5, ["skipped mutation 'remove Skill Swap message'"]),
+    "every two-turn log": (
+        [f"{label}-{name}" for label in ("stock-firered_rev1", "stock-leafgreen_rev1", "prefix-firered",
+                                         "prefix-leafgreen", "fixed-firered", "fixed-leafgreen")
+         for name in TWO_TURN_CASES], 48, 12, 46, []),
 }
 
 
@@ -50,14 +73,23 @@ def main():
     parser.add_argument("--work", type=Path, default=WORK, help="the archive to copy")
     parser.add_argument("--show", action="store_true", help="print each replay's diagnostics")
     args = parser.parse_args()
-    logs = sorted((args.work / "runs").glob("*/run.log"))
-    if len(logs) != 128:
-        sys.exit(f"{args.work / 'runs'} holds {len(logs)} logs, wanted 128")
+    # Link-branch logs are not replayed, so they do not count.
+    logs = sorted(log for log in (args.work / "runs").glob("*/run.log") if "-link-" not in log.parent.name)
+    note = args.work / TWO_TURN_NOTE
+    count, total_cases, total_negatives, total_mutations = CURRENT if note.is_file() else OLDER
+    if len(logs) != count:
+        sys.exit(f"{args.work / 'runs'} holds {len(logs)} logs, wanted {count}")
+    scenarios = dict(SCENARIOS, **(TWO_TURN_SCENARIOS if note.is_file() else {}))
+    scenarios["whole archive"] = (None, total_cases, total_negatives, total_mutations, [])
     before, failed = digest(args.work / "runs"), 0
-    for name, (removed, cases, negatives, mutations, texts) in SCENARIOS.items():
+    for name, (removed, lost_cases, lost_negatives, lost_mutations, texts) in scenarios.items():
+        cases, mutations = total_cases - lost_cases, total_mutations - lost_mutations
+        negatives = total_negatives - lost_negatives
         with tempfile.TemporaryDirectory(prefix="stickyhold-replay-") as folder:
             runs = Path(folder).resolve() / "runs"
             runs.mkdir()
+            if note.is_file():
+                shutil.copy(note, folder)
             for log in logs:
                 (runs / log.parent.name).mkdir()
                 shutil.copy(log, runs / log.parent.name / "run.log")
@@ -74,8 +106,9 @@ def main():
             problems.append(f"exit status {done.returncode}")
         if "Traceback" in output or done.stderr:
             problems.append(f"traceback or stderr output: {done.stderr[-300:]}")
-        summary = (f"cases passed {cases}/128; pre-fix judged as fixed {negatives}/18 affected cases fail; "
-                   f"mutations rejected {mutations}/44")
+        score = (f"{cases}/{total_cases}", f"{negatives}/{total_negatives}", f"{mutations}/{total_mutations}")
+        summary = (f"cases passed {score[0]}; pre-fix judged as fixed {score[1]} affected cases fail; "
+                   f"mutations rejected {score[2]}")
         if summary not in lines:
             problems.append(f"summary is not '{summary}'")
         texts = texts + [f"missing log: {path}" for path in gone]
@@ -85,7 +118,7 @@ def main():
             problems.append(f"failures besides missing logs: {other[:3]}")
         failed += bool(problems)
         print(f"{'PASS' if not problems else 'FAIL'} {name:<32} exit {done.returncode}, {len(gone)} removed; "
-              f"{cases}/128 cases, {negatives}/18 negatives, {mutations}/44 mutations"
+              f"{score[0]} cases, {score[1]} negatives, {score[2]} mutations"
               + ("" if not problems else ": " + "; ".join(problems)))
         if args.show and len(gone) <= 4:
             for line in lines:
@@ -94,7 +127,7 @@ def main():
     if digest(args.work / "runs") != before:
         failed += 1
         print("FAIL an original log changed")
-    print(f"{len(SCENARIOS) - failed}/{len(SCENARIOS)} scenarios passed; original logs sha256 {before[:16]}")
+    print(f"{len(scenarios) - failed}/{len(scenarios)} scenarios passed; original logs sha256 {before[:16]}")
     sys.exit(1 if failed else 0)
 
 
