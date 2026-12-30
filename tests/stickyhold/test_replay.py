@@ -4,8 +4,8 @@ check that does not need it, and exit nonzero without a traceback.
 
 Works on a temporary copy of the archived logs; the originals are only read.
 Takes an older archive of single-turn cases, one that also has the two-turn
-cases, or one that has the foe-* cases as well, and removes some of each group
-it holds.
+cases, one that has the foe-* cases as well, or one that has the roleplay and
+trace cases too, and removes some of each group it holds.
 """
 import argparse
 import hashlib
@@ -24,10 +24,14 @@ TWO_TURN_CASES = [f"{move}-ko-{what}" for move in ("thief", "covet")
 FOE_NOTE = "foe-doubles-cases.txt"
 FOE_CASES = [f"foe-{move}-ko-{what}" for move in ("thief", "covet")
              for what in ("grudge", "nogrudge", "swap", "noswap")]
+GAIN_NOTE = "gained-ability-cases.txt"
+GAIN_CASES = [f"{move}-ko-{route}{control}" for move in ("thief", "covet")
+              for route in ("roleplay", "trace") for control in ("", "-plain")]
 LABELS = ("stock-firered_rev1", "stock-leafgreen_rev1", "prefix-firered", "prefix-leafgreen",
           "fixed-firered", "fixed-leafgreen")
 # (logs, cases, pre-fix negatives, mutations) in a complete archive
 OLDER, TWO_TURN, FOE = (128, 128, 18, 44), (176, 176, 30, 90), (224, 224, 42, 146)
+GAIN = (272, 272, 50, 208)
 
 # name: (logs removed, then what is lost: cases passed, pre-fix negatives,
 #        mutations rejected; text that must be printed)
@@ -74,6 +78,18 @@ FOE_SCENARIOS = {
         ["fixed-leafgreen-foe-thief-ko-swap"], 1, 0, 5, ["skipped mutation 'foe: remove Skill Swap message'"]),
     "every foe log": ([f"{label}-{name}" for label in LABELS for name in FOE_CASES], 48, 12, 56, []),
 }
+# Added for an archive with the roleplay and trace cases.
+GAIN_SCENARIOS = {
+    "gain retail comparison": (
+        ["stock-firered_rev1-thief-ko-roleplay"], 3, 0, 0,
+        ["skipped comparison of fixed thief-ko-roleplay with stock 1.1",
+         "skipped comparison in mutation 'gain: remove the Role Play record'"]),
+    "gain pre-fix": (["prefix-leafgreen-covet-ko-trace"], 1, 1, 0,
+                     ["skipped pre-fix covet-ko-trace judged as fixed"]),
+    "gain fixed, mutations": (
+        ["fixed-leafgreen-covet-ko-trace"], 1, 0, 7, ["skipped mutation 'gain: remove Trace message'"]),
+    "every gain log": ([f"{label}-{name}" for label in LABELS for name in GAIN_CASES], 48, 8, 62, []),
+}
 
 
 def digest(runs):
@@ -90,12 +106,15 @@ def main():
     args = parser.parse_args()
     # Link-branch logs are not replayed, so they do not count.
     logs = sorted(log for log in (args.work / "runs").glob("*/run.log") if "-link-" not in log.parent.name)
-    notes = [args.work / name for name in (TWO_TURN_NOTE, FOE_NOTE) if (args.work / name).is_file()]
-    two_turn, foe = ((args.work / name) in notes for name in (TWO_TURN_NOTE, FOE_NOTE))
-    count, total_cases, total_negatives, total_mutations = FOE if foe else TWO_TURN if two_turn else OLDER
+    every = (TWO_TURN_NOTE, FOE_NOTE, GAIN_NOTE)
+    notes = [args.work / name for name in every if (args.work / name).is_file()]
+    two_turn, foe, gain = ((args.work / name) in notes for name in every)
+    count, total_cases, total_negatives, total_mutations = (
+        GAIN if gain else FOE if foe else TWO_TURN if two_turn else OLDER)
     if len(logs) != count:
         sys.exit(f"{args.work / 'runs'} holds {len(logs)} logs, wanted {count}")
-    scenarios = dict(SCENARIOS, **(TWO_TURN_SCENARIOS if two_turn else {}), **(FOE_SCENARIOS if foe else {}))
+    scenarios = dict(SCENARIOS, **(TWO_TURN_SCENARIOS if two_turn else {}), **(FOE_SCENARIOS if foe else {}),
+                     **(GAIN_SCENARIOS if gain else {}))
     scenarios["whole archive"] = (None, total_cases, total_negatives, total_mutations, [])
     before, failed = digest(args.work / "runs"), 0
     for name, (removed, lost_cases, lost_negatives, lost_mutations, texts) in scenarios.items():

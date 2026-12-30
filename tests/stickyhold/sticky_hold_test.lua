@@ -31,6 +31,16 @@
 --                      Sticky Hold, uses Skill Swap on it or Splashes.
 -- The player has no reserve. The teammate then finishes the battle.
 --
+-- "*-roleplay" and "*-trace" cases: the foe's holder has a Nugget and gains
+-- Sticky Hold in battle from the player's Meowth, which is given it in its
+-- species entry and then steals from the holder. Both are ordinary trainer
+-- battles, and the player's theft needs no flag.
+--   roleplay  Grimer starts on Stench and has Role Play in all four slots; the
+--             game's AI uses it on the first turn while Meowth Splashes.
+--   trace     A Porygon, whose only Ability is Trace, leads the foe's party, so
+--             the game runs Trace as it does for any lead.
+--   -plain    Meowth keeps Pickup, which is then what the holder gains.
+--
 -- Records, one per line:
 --   msg|text                          each new battle message
 --   state|tag|hp,item,ability,species (x4)
@@ -41,6 +51,11 @@
 --                                     at the theft move's accuracy check, before
 --                                     its PP is spent; foe-* only, with
 --                                     state|hit and foepp|hit
+--                                     (roleplay and trace cases too, without
+--                                     foepp)
+--   copy|route|holder|donor|holderAbility|donorAbility|holderItem
+--                                     as Role Play or Trace is about to copy;
+--                                     a Trace case also has state|entry
 --   grudge|holderStatuses3            before the move under test; Grudge cases
 --   after|hp0|hp1|hp2|hp3             as the move under test finishes
 --   end|key=value                     read back after the battle
@@ -60,7 +75,9 @@ local SPLASH, THIEF, DESTINY_BOND, TRICK, KNOCK_OFF, COVET = 150, 168, 194, 271,
 local BODY_SLAM = 34
 local FOE, HOLDER = 1, 2 -- battlers in the foe-* cases
 local SKILL_SWAP, GRUDGE = 285, 288
-local STENCH, STICKY_HOLD, PICKUP = 1, 60, 53
+local ROLE_PLAY, PORYGON = 272, 137
+local STENCH, STICKY_HOLD, PICKUP, TRACE = 1, 60, 53, 36
+local STATUS3_TRACE, ABILITYEFFECT_TRACE = 1 << 20, 11
 local MON_DATA_PP1 = 17
 local NUGGET, PEARL = 110, 106
 local FLAG_SYS_POKEMON_GET = 0x828
@@ -147,9 +164,19 @@ for name, move in pairs({["thief"] = THIEF, ["covet"] = COVET}) do
     SCENARIOS["foe-" .. name .. "-ko-swap"] = with {mateSlot = 1, mateTarget = HOLDER}
     SCENARIOS["foe-" .. name .. "-ko-noswap"] = with {mateSlot = 0}
 end
+-- Cases where the foe's holder gains its Ability from Meowth.
+for name, move in pairs({["thief"] = THIEF, ["covet"] = COVET}) do
+    for suffix, donor in pairs({[""] = STICKY_HOLD, ["-plain"] = false}) do
+        SCENARIOS[name .. "-ko-roleplay" .. suffix] = case {move = move, gain = "roleplay", ability = STENCH,
+            meowthAbility = donor or nil, foeMove = ROLE_PLAY, setup = 1, third = BODY_SLAM, finisher = 2}
+        SCENARIOS[name .. "-ko-trace" .. suffix] = case {move = move, gain = "trace", ability = STENCH,
+            meowthAbility = donor or nil, holderSpecies = PORYGON}
+    end
+end
 local linked = CFG.scenario:sub(1, 5) == "link-"
 local scenario = assert(SCENARIOS[linked and CFG.scenario:sub(6) or CFG.scenario], "unknown scenario")
 local holderSlot = scenario.foeDouble and HOLDER or scenario.enemy and 0 or 1
+local holderSpecies = scenario.holderSpecies or GRIMER
 
 local out = assert(io.open(CFG.log, "w"))
 local function log(...)
@@ -294,7 +321,7 @@ end
 -- Breakpoints
 ---------------------------------------------------------------------------
 local function within(address, range) return address >= range[1] and address < range[2] end
-local armed, savedOpponent, guardSeen, hitSeen = false, nil, false, false
+local armed, savedOpponent, guardSeen, hitSeen, copySeen = false, nil, false, false, false
 
 local function force(value)
     emu:write32(S.gRngValue, (((value << 16) - 24691) * CFG.inverse) & 0xFFFFFFFF)
@@ -307,20 +334,44 @@ local function setBreakpoints()
         if within(caller, CFG.sites.Cmd_critcalc) then force(1) end -- no critical hit
         if within(caller, CFG.sites.Cmd_adjustnormaldamage) then force(0) end -- full damage
         if within(caller, CFG.sites.Cmd_accuracycheck) then force(0) end -- hit
-        if not scenario.foeDouble then return end
+        if not (scenario.foeDouble or scenario.gain) then return end
         -- The foe's AI: target Random() & 2, then its choice among best moves.
-        if within(caller, CFG.sites.BattleAI_SetupAIData) then force(HOLDER) end
-        if within(caller, CFG.sites.BattleAI_ChooseMoveOrAction) then force(1) end
+        if scenario.foeDouble then
+            if within(caller, CFG.sites.BattleAI_SetupAIData) then force(HOLDER) end
+            if within(caller, CFG.sites.BattleAI_ChooseMoveOrAction) then force(1) end
+        end
+        local attacker = scenario.foeDouble and FOE or 0
         if armed and not hitSeen and within(caller, CFG.sites.Cmd_accuracycheck)
-           and emu:read8(S.gBattlerAttacker) == FOE and emu:read16(S.gCurrentMove) == scenario.move then
+           and emu:read8(S.gBattlerAttacker) == attacker and emu:read16(S.gCurrentMove) == scenario.move then
             hitSeen = true
             local target = emu:read8(S.gBattlerTarget)
-            log("hit", FOE, target, emu:read16(S.gCurrentMove), emu:read8(S.gCurrMovePos),
+            log("hit", attacker, target, emu:read16(S.gCurrentMove), emu:read8(S.gCurrMovePos),
                 emu:read32(S.gStatuses3 + 4 * target), emu:read32(S.gBattleTypeFlags))
             logState("hit")
-            logPP("hit", FOE, "foepp")
+            if scenario.foeDouble then logPP("hit", FOE, "foepp") end
         end
     end, S.Random)
+
+    -- Role Play and Trace, read as each is about to copy an Ability.
+    local function logCopy(holder, donor)
+        copySeen = true
+        log("copy", scenario.gain, holder, donor, emu:read8(mon(holder, 0x20)), emu:read8(mon(donor, 0x20)),
+            emu:read16(mon(holder, 0x2E)))
+    end
+    if scenario.gain == "roleplay" then
+        emu:setBreakpoint(function()
+            if battleStarted and not copySeen then
+                logCopy(emu:read8(S.gBattlerAttacker), emu:read8(S.gBattlerTarget))
+            end
+        end, S.Cmd_trycopyability)
+    elseif scenario.gain == "trace" then
+        emu:setBreakpoint(function()
+            if copySeen or not battleStarted or emu:readRegister("r0") & 0xFF ~= ABILITYEFFECT_TRACE then return end
+            if emu:read32(S.gStatuses3 + 4 * holderSlot) & STATUS3_TRACE == 0 then return end
+            logCopy(holderSlot, 0) -- the only opposing battler
+            logState("entry")
+        end, S.AbilityBattleEffects)
+    end
 
     emu:setBreakpoint(function()
         if (scenario.enemy or scenario.foeDouble) and armed and not savedOpponent
@@ -434,6 +485,10 @@ local function patchSpecies()
         patchRom(at, scenario.meowthAbility)
         patchRom(at + 1, scenario.meowthAbility)
     end
+    if scenario.holderSpecies then -- left as it is
+        at = S.gSpeciesInfo + SPECIES_INFO_SIZE * scenario.holderSpecies + ABILITIES
+        assert(emu:read8(at) == TRACE and emu:read8(at + 1) == 0, "unexpected Porygon Abilities")
+    end
 end
 
 local FOE_HOLDER_PARTY -- {species, level, item, move in all four slots}
@@ -444,7 +499,7 @@ local function foeParty()
     if scenario.enemy then
         return {{MEOWTH, 50, 0, scenario.move}, {RATTATA, 5, 0, SPLASH}}
     end
-    local holder = {GRIMER, scenario.level, scenario.item,
+    local holder = {holderSpecies, scenario.level, scenario.item,
                     scenario.foeMove or (scenario.dbond and DESTINY_BOND or SPLASH)}
     if scenario.double then
         return {holder, {RATTATA, 5, 0, SPLASH}, {RATTATA, 5, 0, SPLASH}}
@@ -613,7 +668,7 @@ local function play()
     assert(advance() == "menu", "no first menu")
     holderSprite = {id = emu:read8(S.gBattlerSpriteIds + holderSlot),
                     species = emu:read16(mon(holderSlot, 0))}
-    assert(holderSprite.species == GRIMER, "holder is not in place")
+    assert(holderSprite.species == holderSpecies, "holder is not in place")
     checkpoint("before")
     if scenario.foeDouble then logPP("before", FOE, "foepp") end
     scenario.startHp = hp(holderSlot)
@@ -621,13 +676,15 @@ local function play()
         turn(1) -- Splash while the foe sets Destiny Bond
         assert(advance() == "menu", "no second menu")
     end
-    if scenario.record then
-        logPP("before")
+    if scenario.setup then
+        if scenario.record then logPP("before") end
         turn(scenario.setup)
         assert(advance() == "menu", "no menu after the setup turn")
         logState("setup")
-        logPP("setup")
-        if scenario.foeMove then log("grudge", emu:read32(S.gStatuses3 + 4 * holderSlot)) end
+        if scenario.record then
+            logPP("setup")
+            if scenario.foeMove then log("grudge", emu:read32(S.gStatuses3 + 4 * holderSlot)) end
+        end
     end
     armed = true
     if scenario.foeDouble then
