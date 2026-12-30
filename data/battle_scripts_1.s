@@ -4137,6 +4137,14 @@ BattleScript_StickyHoldActivates::
 	pause B_WAIT_TIME_SHORT
 	printstring STRINGID_PKMNSXMADEYINEFFECTIVE
 	waitmessage B_WAIT_TIME_LONG
+.ifdef FIRELEAF_DEFINITIVE
+	@ Thief and Covet get here before BattleScript_EffectHit can faint a
+	@ target their hit knocked out. Does nothing to a target with HP left,
+	@ as is always the case for Trick and Knock Off. Link battles keep the
+	@ retail path.
+	jumpifbattletype BATTLE_TYPE_LINK, BattleScript_MoveEnd
+	tryfaintmon BS_TARGET
+.endif
 	goto BattleScript_MoveEnd
 
 BattleScript_ColorChangeActivates::

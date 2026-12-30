@@ -1,0 +1,557 @@
+-- Sticky Hold knockout, autorun inside mGBA 0.11. run.py prepends a CFG table
+-- (the case, symbols, stub bytes and log and screenshot folder).
+--
+-- Fixture: a new game, a Meowth that attacks and a Pidgey in reserve, and the
+-- Youngster Ben trainer battle (Twins for doubles). The trainer's table entry is
+-- patched in the emulator's copy of the ROM to read a custom party from EWRAM,
+-- and Grimer's two Ability slots are set to Sticky Hold or Stench so the holder
+-- and its control differ only in Ability. The knockout is chosen from the
+-- ordinary battle menus and the foes use their own controller.
+--
+-- "enemy-*" cases swap the sides: the foe's Meowth steals from the player's
+-- Grimer. Retail lets a foe steal only in link, Battle Tower, e-Reader and
+-- secret base battles, so the opponent is flagged as a secret base for the
+-- length of SetMoveEffect. This is not a link battle.
+--
+-- Records, one per line:
+--   msg|text                          each new battle message
+--   state|tag|hp,item,ability,species (x4)
+--   sprites|tag|holderStillDrawn|id:battler:species:x:y ...|owned ids
+--   after|hp0|hp1|hp2|hp3             as the move under test finishes
+--   end|key=value                     read back after the battle
+--   guard|flags|next|after|before     the Definitive script's link check: flags
+--                                     while it ran, where it went, flags after
+--   faintstep|flags                   the faint step after that check was reached
+--
+-- "link-<case>" runs <case> with BATTLE_TYPE_LINK set only while the link check
+-- itself runs. It tests that branch, not a link battle.
+
+local MAILBOX, STUB, PARTY = 0x0203FC00, 0x0203FD00, 0x0203FE00 -- unused top of EWRAM
+local A, B, START, RIGHT, LEFT, UP, DOWN = 1, 2, 8, 16, 32, 64, 128
+local S = CFG.sym
+
+local MEOWTH, PIDGEY, RATTATA, GRIMER, SNORLAX = 52, 16, 19, 88, 143
+local SPLASH, THIEF, DESTINY_BOND, TRICK, KNOCK_OFF, COVET = 150, 168, 194, 271, 282, 343
+local BODY_SLAM = 34
+local STENCH, STICKY_HOLD = 1, 60
+local NUGGET, PEARL = 110, 106
+local FLAG_SYS_POKEMON_GET = 0x828
+local TRAINER_BEN, TRAINER_TWINS, TRAINER_SIZE = 89, 484, 0x28
+local TRAINER_MON_SIZE = 16 -- struct TrainerMonItemCustomMoves
+local SECRET_BASE = 0x400
+local MOVE_EFFECT_STEAL_ITEM = 31
+local BATTLE_TYPE_LINK = 1 << 1
+-- Offsets in the guarded script: pause, printstring and waitmessage are three
+-- bytes each, then the 14-byte jumpifword, then tryfaintmon.
+local LINK_CHECK, FAINT_STEP = 9, 23
+local BATTLE_MON_SIZE = 0x58
+local SPRITE_SIZE, MAX_SPRITES = 0x44, 64
+local SPECIES_INFO_SIZE, ABILITIES = 0x1C, 0x16
+local SETUP_SEED, BATTLE_SEED = 0x5EED0001, 0x1234ABCD
+
+local function case(t)
+    local c = {move = THIEF, ability = STICKY_HOLD, level = 10, item = NUGGET, held = 0, foes = 2}
+    for k, v in pairs(t) do c[k] = v end
+    return c
+end
+
+local SCENARIOS = {
+    ["thief-ko"] = case {reshow = true},
+    ["covet-ko"] = case {move = COVET, reshow = true},
+    ["thief-survive"] = case {level = 100, survive = true},
+    ["covet-survive"] = case {level = 100, survive = true, move = COVET},
+    ["thief-ko-plain"] = case {ability = STENCH},
+    ["covet-ko-plain"] = case {ability = STENCH, move = COVET},
+    ["thief-survive-plain"] = case {ability = STENCH, level = 100, survive = true},
+    ["thief-ko-noitem"] = case {item = 0},
+    ["thief-ko-fullhands"] = case {held = PEARL},
+    ["thief-ko-last"] = case {foes = 1},
+    ["covet-ko-last"] = case {foes = 1, move = COVET},
+    ["thief-ko-animsoff"] = case {animsOff = true},
+    ["thief-ko-double"] = case {double = true, foes = 3},
+    ["thief-ko-double-plain"] = case {double = true, foes = 3, ability = STENCH},
+    ["thief-ko-dbond"] = case {dbond = true},
+    ["thief-ko-dbond-plain"] = case {dbond = true, ability = STENCH},
+    ["enemy-thief-ko"] = case {enemy = true},
+    ["enemy-thief-ko-plain"] = case {enemy = true, ability = STENCH},
+    -- The other two users of the Sticky Hold script, with a holder that lives.
+    ["trick-sticky"] = case {move = TRICK, held = PEARL, survive = true},
+    ["knockoff-sticky"] = case {move = KNOCK_OFF, level = 100, survive = true},
+}
+local linked = CFG.scenario:sub(1, 5) == "link-"
+local scenario = assert(SCENARIOS[linked and CFG.scenario:sub(6) or CFG.scenario], "unknown scenario")
+local holderSlot = scenario.enemy and 0 or 1
+
+local out = assert(io.open(CFG.log, "w"))
+local function log(...)
+    local fields = {...}
+    for i, v in ipairs(fields) do fields[i] = tostring(v) end
+    out:write(table.concat(fields, "|"), "\n")
+    out:flush()
+end
+
+local function wait(n)
+    for _ = 1, n do coroutine.yield() end
+end
+
+local function press(key, after)
+    emu:setKeys(key)
+    wait(3)
+    emu:setKeys(0)
+    wait(after or 20)
+end
+
+local shots = 0
+local function shot(name)
+    shots = shots + 1
+    emu:screenshot(string.format("%s/%02d-%s.png", CFG.dir, shots, name))
+end
+
+local function cb2() return emu:read32(S.gMain + 4) end
+local function isCb2(name) return cb2() == S[name] + 1 end
+
+---------------------------------------------------------------------------
+-- State
+---------------------------------------------------------------------------
+local PUNCTUATION = {[0x00] = " ", [0xAB] = "!", [0xAC] = "?", [0xAD] = ".", [0xAE] = "-",
+                     [0xB4] = "'", [0xB8] = ",", [0x1B] = "e", [0xFE] = " ", [0xFA] = " ", [0xFB] = " "}
+
+local function message()
+    local text = {}
+    for i = 0, 119 do
+        local c = emu:read8(S.gDisplayedStringBattle + i)
+        if c == 0xFF then break end
+        if c >= 0xBB and c <= 0xD4 then text[#text + 1] = string.char(65 + c - 0xBB)
+        elseif c >= 0xD5 and c <= 0xEE then text[#text + 1] = string.char(97 + c - 0xD5)
+        elseif c >= 0xA1 and c <= 0xAA then text[#text + 1] = string.char(48 + c - 0xA1)
+        else text[#text + 1] = PUNCTUATION[c] or "" end
+    end
+    return table.concat(text)
+end
+
+local function mon(battler, offset) return S.gBattleMons + BATTLE_MON_SIZE * battler + offset end
+local function hp(battler) return emu:read16(mon(battler, 0x28)) end
+
+local function logState(tag)
+    local fields = {}
+    for battler = 0, 3 do
+        fields[#fields + 1] = string.format("%d,%d,%d,%d", hp(battler), emu:read16(mon(battler, 0x2E)),
+                                            emu:read8(mon(battler, 0x20)), emu:read16(mon(battler, 0)))
+    end
+    log("state", tag, table.unpack(fields))
+end
+
+-- Battle Pokemon sprites that are on screen: the ones built from the shared
+-- multiuse template. The palette number is the battler that owns the graphics.
+local function monSprites()
+    local found = {}
+    for id = 0, MAX_SPRITES - 1 do
+        local at = S.gSprites + SPRITE_SIZE * id
+        local flags = emu:read8(at + 0x3E)
+        if flags & 1 == 1 and flags & 4 == 0 and emu:read32(at + 0x14) == S.gMultiuseSpriteTemplate then
+            local x = emu:read16(at + 0x20) + emu:read16(at + 0x24)
+            local y = emu:read16(at + 0x22) + emu:read16(at + 0x26)
+            x, y = x & 0xFFFF, y & 0xFFFF
+            if x < 240 and y < 160 then
+                found[#found + 1] = {id = id, battler = emu:read16(at + 4) >> 12,
+                                     species = emu:read16(at + 0x32), x = x, y = y}
+            end
+        end
+    end
+    return found
+end
+
+local holderSprite -- {id, species} as drawn before the move
+
+local function logSprites(tag)
+    local list, stillDrawn = {}, 0
+    for _, s in ipairs(monSprites()) do
+        list[#list + 1] = string.format("%d:%d:%d:%d:%d", s.id, s.battler, s.species, s.x, s.y)
+        if holderSprite and s.id == holderSprite.id and s.battler == holderSlot
+           and s.species == holderSprite.species then
+            stillDrawn = 1
+        end
+    end
+    local owned = {}
+    for battler = 0, scenario.double and 3 or 1 do
+        owned[#owned + 1] = emu:read8(S.gBattlerSpriteIds + battler)
+    end
+    log("sprites", tag, stillDrawn, table.concat(list, " "), table.concat(owned, ","))
+end
+
+-- Checkpoints taken a little after a message appears.
+local pending = {}
+local battleStarted, lastMessage, seen = false, "", {}
+local function watch()
+    if battleStarted and isCb2("BattleMainCB2") then
+        local text = message()
+        if text ~= lastMessage then
+            lastMessage = text
+            log("msg", text)
+            for tag, pattern in pairs({sticky = "STICKY HOLD made", stole = "stole", fainted = "fainted",
+                                       exp = "EXP%. Point", trainer = "for winning"}) do
+                if text:find(pattern) and not seen[tag] then
+                    seen[tag] = true
+                    -- The defeated trainer is still on screen for the prize money.
+                    pending[#pending + 1] = {tag = tag, frames = tag == "trainer" and 40 or 100}
+                end
+            end
+        end
+    end
+    for i = #pending, 1, -1 do
+        local p = pending[i]
+        p.frames = p.frames - 1
+        if p.frames == 0 then
+            table.remove(pending, i)
+            if isCb2("BattleMainCB2") then
+                logSprites(p.tag)
+                logState(p.tag)
+                shot(p.tag)
+            end
+        end
+    end
+end
+
+---------------------------------------------------------------------------
+-- Breakpoints
+---------------------------------------------------------------------------
+local function within(address, range) return address >= range[1] and address < range[2] end
+local armed, savedOpponent, guardSeen = false, nil, false
+
+local function force(value)
+    emu:write32(S.gRngValue, (((value << 16) - 24691) * CFG.inverse) & 0xFFFFFFFF)
+end
+
+local function setBreakpoints()
+    emu:setBreakpoint(function()
+        if not battleStarted then return end
+        local caller = emu:readRegister("lr") & ~1
+        if within(caller, CFG.sites.Cmd_critcalc) then force(1) end -- no critical hit
+        if within(caller, CFG.sites.Cmd_adjustnormaldamage) then force(0) end -- full damage
+        if within(caller, CFG.sites.Cmd_accuracycheck) then force(0) end -- hit
+    end, S.Random)
+
+    emu:setBreakpoint(function()
+        if scenario.enemy and armed and not savedOpponent
+           and emu:read8(S.gBattleCommunication + 3) == MOVE_EFFECT_STEAL_ITEM then
+            savedOpponent = emu:read16(S.gTrainerBattleOpponent_A)
+            emu:write16(S.gTrainerBattleOpponent_A, SECRET_BASE)
+        end
+    end, S.SetMoveEffect)
+
+    -- Read as soon as the move's script has ended, before fainted battlers are
+    -- handled and replaced.
+    emu:setBreakpoint(function()
+        if not (armed and (hp(holderSlot) < scenario.startHp or seen.sticky)) then return end
+        armed = false
+        if savedOpponent then
+            emu:write16(S.gTrainerBattleOpponent_A, savedOpponent)
+            savedOpponent = nil
+        end
+        log("after", hp(0), hp(1), hp(2), hp(3))
+        logState("after")
+    end, S.HandleFaintedMonActions)
+
+    -- The player's forced replacement rebuilds the battle screen, so the
+    -- pictures are read just before the party screen opens.
+    local replacing = false
+    emu:setBreakpoint(function()
+        if scenario.enemy and not replacing and hp(holderSlot) == 0 then
+            replacing = true
+            logSprites("replace")
+            shot("replace")
+        end
+    end, S.Cmd_openpartyscreen)
+
+    -- The link check. A second breakpoint at the command's return address
+    -- restores the flags before anything else can read them.
+    local check, returnSet = nil, false
+    local function returned()
+        if not check then return end
+        local nextInstruction = emu:read32(S.gBattlescriptCurrInstr)
+        local during = emu:read32(S.gBattleTypeFlags)
+        emu:write32(S.gBattleTypeFlags, check)
+        log("guard", during, nextInstruction, emu:read32(S.gBattleTypeFlags), check)
+        check, guardSeen = nil, true
+    end
+    emu:setBreakpoint(function()
+        if emu:read32(S.gBattlescriptCurrInstr) ~= S.BattleScript_StickyHoldActivates + LINK_CHECK then return end
+        check = emu:read32(S.gBattleTypeFlags)
+        if linked then emu:write32(S.gBattleTypeFlags, check | BATTLE_TYPE_LINK) end
+        if not returnSet then
+            returnSet = true
+            emu:setBreakpoint(returned, emu:readRegister("lr") & ~1)
+        end
+    end, S.Cmd_jumpifword)
+
+    emu:setBreakpoint(function()
+        if guardSeen and emu:read32(S.gBattlescriptCurrInstr) == S.BattleScript_StickyHoldActivates + FAINT_STEP then
+            log("faintstep", emu:read32(S.gBattleTypeFlags))
+        end
+    end, S.Cmd_tryfaintmon)
+end
+
+---------------------------------------------------------------------------
+-- Setup
+---------------------------------------------------------------------------
+local function waitFor(what, limit, predicate)
+    for _ = 1, limit do
+        if predicate() then return end
+        coroutine.yield()
+    end
+    shot("timeout")
+    error(string.format("timed out waiting for %s (callback2=%08x, message=%s)", what, cb2(), lastMessage))
+end
+
+local function call(name, ...)
+    local args = {...}
+    emu:write32(MAILBOX, S[name] + 1)
+    for i = 1, 8 do emu:write32(MAILBOX + 4 * i, args[i] or 0) end
+    emu:write32(MAILBOX + 36, emu:read32(S.gMain)) -- callback1 to restore
+    emu:write32(MAILBOX + 44, 0)
+    emu:write32(S.gMain, STUB + 1)
+    waitFor(name, 600, function() return emu:read32(MAILBOX + 44) == 1 end)
+    return emu:read32(MAILBOX + 40)
+end
+
+local function newGame()
+    -- With no save file, play through the title screen and opening speech.
+    wait(700)
+    for i = 1, 1500 do
+        if isCb2("CB2_Overworld") then break end
+        press(i % 6 == 0 and START or A, 20)
+    end
+    waitFor("overworld", 3000, function() return isCb2("CB2_Overworld") end)
+    wait(180)
+end
+
+local function patchRom(address, value)
+    emu.memory.cart0:write8(address - 0x08000000, value)
+    assert(emu:read8(address) == value, "ROM patch did not take")
+end
+
+local function patchSpecies()
+    local at = S.gSpeciesInfo + SPECIES_INFO_SIZE * GRIMER + ABILITIES
+    assert(emu:read8(at) == STENCH and emu:read8(at + 1) == STICKY_HOLD, "unexpected Grimer Abilities")
+    patchRom(at, scenario.ability)
+    patchRom(at + 1, scenario.ability)
+end
+
+local FOE_HOLDER_PARTY -- {species, level, item, move in all four slots}
+local function foeParty()
+    if scenario.enemy then
+        return {{MEOWTH, 50, 0, scenario.move}, {RATTATA, 5, 0, SPLASH}}
+    end
+    local holder = {GRIMER, scenario.level, scenario.item, scenario.dbond and DESTINY_BOND or SPLASH}
+    if scenario.double then
+        return {holder, {RATTATA, 5, 0, SPLASH}, {RATTATA, 5, 0, SPLASH}}
+    end
+    local party = {holder, {RATTATA, 5, 0, SPLASH}}
+    party[scenario.foes + 1] = nil
+    return party
+end
+
+local function patchTrainer()
+    local members = foeParty()
+    for i, member in ipairs(members) do
+        local at = PARTY + (i - 1) * TRAINER_MON_SIZE
+        emu:write16(at, 0)
+        emu:write16(at + 2, member[2])
+        emu:write16(at + 4, member[1])
+        emu:write16(at + 6, member[3])
+        for move = 0, 3 do emu:write16(at + 8 + 2 * move, member[4]) end
+    end
+    local id = scenario.double and TRAINER_TWINS or TRAINER_BEN
+    local entry = S.gTrainers + TRAINER_SIZE * id
+    assert(emu:read8(entry + 0x18) == (scenario.double and 1 or 0), "wrong trainer format")
+    patchRom(entry, 3) -- custom moves and held items
+    patchRom(entry + 0x20, #members)
+    for i = 0, 3 do patchRom(entry + 0x24 + i, (PARTY >> (8 * i)) & 0xFF) end
+    emu:write16(S.gTrainerBattleOpponent_A, id)
+end
+
+local function playerParty()
+    if scenario.enemy then
+        return {{GRIMER, scenario.level, scenario.item, {SPLASH, 0}}, {SNORLAX, 40, 0, {SPLASH, BODY_SLAM}}}
+    end
+    local meowth = {MEOWTH, 50, scenario.held, {scenario.move, SPLASH}}
+    if scenario.double then return {meowth, {SNORLAX, 40, 0, {SPLASH, 0}}} end
+    return {meowth, {PIDGEY, 40, 0, {THIEF, SPLASH}}}
+end
+
+local function startBattle()
+    -- Set mode, so no "change Pokemon?" prompt follows a knockout.
+    local options = emu:read32(S.gSaveBlock2Ptr) + 0x14
+    local bits = emu:read16(options) | (1 << 9)
+    if scenario.animsOff then bits = bits | (1 << 10) end
+    emu:write16(options, bits)
+
+    patchSpecies()
+    emu:write32(S.gRngValue, SETUP_SEED) -- same personalities and IVs on every ROM
+    call("FlagSet", FLAG_SYS_POKEMON_GET)
+    call("ZeroPlayerPartyMons")
+    local party = playerParty()
+    for _, member in ipairs(party) do call("ScriptGiveMon", member[1], member[2], member[3]) end
+    for slot, member in ipairs(party) do
+        for i = 1, 4 do
+            call("SetMonMoveSlot", S.gPlayerParty + (slot - 1) * 100, member[4][i] or 0, i - 1)
+        end
+    end
+    patchTrainer()
+    emu:write32(S.gRngValue, BATTLE_SEED)
+    battleStarted = true
+    call("StartTrainerBattle")
+    waitFor("battle", 2000, function() return isCb2("BattleMainCB2") end)
+end
+
+---------------------------------------------------------------------------
+-- Play, through the ordinary menus
+---------------------------------------------------------------------------
+local function controller(battler, name)
+    return emu:read32(S.gBattlerControllerFuncs + 4 * battler) == S[name] + 1
+end
+
+local function awaitingAction(battler)
+    return isCb2("BattleMainCB2") and controller(battler, "HandleInputChooseAction")
+end
+
+local partyPicks = 0
+-- Run the battle on until the player is asked to act or the field is back. B
+-- advances messages; the party screen after a faint takes the second Pokemon.
+local function advance()
+    for _ = 1, 200 do
+        local inParty = 0
+        for _ = 1, 90 do
+            if awaitingAction(0) or (scenario.double and awaitingAction(2)) then wait(40) return "menu" end
+            if isCb2("CB2_Overworld") then return "field" end
+            if isCb2("CB2_UpdatePartyMenu") then
+                inParty = inParty + 1
+                if inParty == 60 then
+                    shot("party-screen")
+                    partyPicks = partyPicks + 1
+                    assert(partyPicks <= 3, "stuck on the party screen")
+                    press(DOWN) press(A, 40) press(A, 60)
+                    break
+                end
+            end
+            coroutine.yield()
+        end
+        if isCb2("BattleMainCB2") then press(B, 1) end
+    end
+    shot("stuck")
+    error("battle stopped advancing; last message: " .. lastMessage)
+end
+
+local function chooseMove(battler, slot, target)
+    press(LEFT) press(UP) press(A)
+    waitFor("move menu", 300, function() return controller(battler, "HandleInputChooseMove") end)
+    press(LEFT) press(UP)
+    if slot == 1 then press(RIGHT) end
+    press(A, 10)
+    if not target then return end
+    waitFor("target menu", 300, function() return controller(battler, "HandleInputChooseTarget") end)
+    for _ = 1, 4 do
+        if emu:read8(S.gMultiUsePlayerCursor) == target then break end
+        press(RIGHT)
+    end
+    assert(emu:read8(S.gMultiUsePlayerCursor) == target, "could not select the target")
+    press(A, 10)
+end
+
+-- One whole turn. "slot" is the move slot for battler 0.
+local function turn(slot, target)
+    chooseMove(0, slot, scenario.double and slot == 0 and target or nil)
+    if scenario.double then
+        waitFor("partner's menu", 900, function() return awaitingAction(2) end)
+        wait(40)
+        chooseMove(2, 0)
+    end
+    wait(30)
+end
+
+local function checkpoint(tag)
+    logSprites(tag)
+    logState(tag)
+    shot(tag)
+end
+
+local function finish()
+    wait(180)
+    shot("field")
+    local function get(slot, field) return call("GetMonData3", S.gPlayerParty + slot * 100, field, 0) end
+    for slot = 0, 1 do
+        log("end", string.format("party%d_item=%d", slot, get(slot, 12)))
+        log("end", string.format("party%d_exp=%d", slot, get(slot, 25)))
+        log("end", string.format("party%d_friendship=%d", slot, get(slot, 32)))
+        log("end", string.format("party%d_hp=%d", slot, get(slot, 57)))
+    end
+    log("end", "outcome=" .. emu:read8(S.gBattleOutcome))
+    log("end", "playerFaints=" .. emu:read8(S.gBattleResults))
+    log("end", "foeFaints=" .. emu:read8(S.gBattleResults + 1))
+end
+
+local function play()
+    assert(advance() == "menu", "no first menu")
+    holderSprite = {id = emu:read8(S.gBattlerSpriteIds + holderSlot),
+                    species = emu:read16(mon(holderSlot, 0))}
+    assert(holderSprite.species == GRIMER, "holder is not in place")
+    checkpoint("before")
+    scenario.startHp = hp(holderSlot)
+    if scenario.dbond then
+        turn(1) -- Splash while the foe sets Destiny Bond
+        assert(advance() == "menu", "no second menu")
+    end
+    armed = true
+    turn(0, 1)
+    local where = advance()
+    if where == "menu" then checkpoint("next") end
+    if scenario.reshow then
+        -- Look at the party and come back, which rebuilds the battle screen.
+        press(LEFT) press(UP) press(DOWN) press(A, 10)
+        waitFor("party screen", 600, function() return isCb2("CB2_UpdatePartyMenu") end)
+        wait(60)
+        press(B, 60)
+        assert(advance() == "menu", "no menu after the party screen")
+        checkpoint("reshow")
+    end
+    if scenario.survive then
+        log("done-turn", where)
+        return
+    end
+    -- Play the battle out to check that the field draws normally afterwards.
+    for _ = 1, 8 do
+        if where == "field" then break end
+        if scenario.enemy then
+            turn(1) -- the replacement attacks
+        elseif scenario.double then
+            turn(0, hp(1) > 0 and 1 or 3)
+        else
+            turn(0) -- Meowth's move, or Pidgey's Thief after a Destiny Bond
+        end
+        where = advance()
+    end
+    assert(where == "field", "battle did not end")
+    finish()
+end
+
+local main = coroutine.create(function()
+    wait(1)
+    for i, byte in ipairs(CFG.stub) do emu:write8(STUB + i - 1, byte) end
+    newGame()
+    setBreakpoints()
+    startBattle()
+    play()
+end)
+
+local finished = false
+log("started", 1)
+callbacks:add("frame", function()
+    if finished then return end
+    watch()
+    local ok, err = coroutine.resume(main)
+    if not ok then log("error", err) end
+    if not ok or coroutine.status(main) == "dead" then
+        finished = true
+        log("done", 1)
+    end
+end)
