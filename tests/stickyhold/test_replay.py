@@ -7,6 +7,8 @@ Takes an older archive of single-turn cases, one that also has the two-turn
 cases, one that has the foe-* cases as well, one that has the roleplay and
 trace cases too, or one that also has their player-side enemy-* forms, and
 removes some of each group it holds.
+ The doubles pair-* cases are
+counted on top of any of those, or make up an archive alone.
 
 --player-gain takes the standalone archive that run.py --player-gain writes: eight
 retail 1.1 and eight Definitive logs per game. It removes each of them in turn,
@@ -36,12 +38,16 @@ GAIN_CASES = [f"{move}-ko-{route}{control}" for move in ("thief", "covet")
               for route in ("roleplay", "trace") for control in ("", "-plain")]
 PLAYER_GAIN_NOTE = "player-gained-ability-cases.txt"
 PLAYER_GAIN_CASES = [f"enemy-{name}" for name in GAIN_CASES]
+PAIR_NOTE = "gained-ability-doubles-cases.txt"
+PAIR_CASES = [f"pair-{move}-ko-{route}-{side}{control}" for move in ("thief", "covet")
+              for route in ("roleplay", "trace") for side in ("own", "foe") for control in ("", "-plain")]
 LABELS = ("stock-firered_rev1", "stock-leafgreen_rev1", "prefix-firered", "prefix-leafgreen",
           "fixed-firered", "fixed-leafgreen")
 # (logs, cases, pre-fix negatives, mutations) in a complete archive
 OLDER, TWO_TURN, FOE = (128, 128, 18, 44), (176, 176, 30, 90), (224, 224, 42, 146)
 GAIN = (272, 272, 50, 208)
 PLAYER_GAIN = (320, 320, 58, 278)
+PAIR = (96, 96, 16, 90)  # no retail 1.0 logs
 
 # name: (logs removed, then what is lost: cases passed, pre-fix negatives,
 #        mutations rejected; text that must be printed)
@@ -113,6 +119,19 @@ PLAYER_GAIN_SCENARIOS = {
         ["skipped mutation 'player gain: remove the Trace record'"]),
     "every player gain log": (
         [f"{label}-{name}" for label in LABELS for name in PLAYER_GAIN_CASES], 48, 8, 70, []),
+}
+# Added for an archive with the pair-* cases.
+PAIR_SCENARIOS = {
+    "pair retail comparison": (
+        ["stock-firered_rev1-pair-thief-ko-roleplay-own"], 3, 0, 0,
+        ["skipped comparison of fixed pair-thief-ko-roleplay-own with stock 1.1",
+         "skipped comparison in mutation 'pair: remove the Role Play record'"]),
+    "pair pre-fix": (["prefix-leafgreen-pair-covet-ko-trace-foe"], 1, 1, 0,
+                     ["skipped pre-fix pair-covet-ko-trace-foe judged as fixed"]),
+    "pair fixed, mutations": (
+        ["fixed-leafgreen-pair-covet-ko-trace-own"], 1, 0, 7,
+        ["skipped mutation 'pair: remove trainer-screen sprites'"]),
+    "every pair log": ([f"{label}-{name}" for label in LABELS for name in PAIR_CASES], 96, 16, 90, []),
 }
 
 
@@ -242,15 +261,20 @@ def main():
     # group is replayed on its own and is left out of the copies.
     logs = sorted(log for log in (args.work / "runs").glob("*/run.log")
                   if not any(part in log.parent.name for part in ("-link-", "-ko-trace-switch", "-ko-trace-replace")))
-    every = (TWO_TURN_NOTE, FOE_NOTE, GAIN_NOTE, PLAYER_GAIN_NOTE)
+    every = (TWO_TURN_NOTE, FOE_NOTE, GAIN_NOTE, PLAYER_GAIN_NOTE, PAIR_NOTE)
     notes = [args.work / name for name in every if (args.work / name).is_file()]
-    two_turn, foe, gain, player = ((args.work / name) in notes for name in every)
+    two_turn, foe, gain, player, pair = ((args.work / name) in notes for name in every)
+    older = any("-pair-" not in log.parent.name for log in logs)
+    kinds = [PLAYER_GAIN if player else GAIN if gain else FOE if foe else TWO_TURN if two_turn else OLDER] if older else []
+    kinds += [PAIR] if pair else []
     count, total_cases, total_negatives, total_mutations = (
-        PLAYER_GAIN if player else GAIN if gain else FOE if foe else TWO_TURN if two_turn else OLDER)
+        (sum(column) for column in zip(*kinds)) if kinds else OLDER)
     if len(logs) != count:
         sys.exit(f"{args.work / 'runs'} holds {len(logs)} logs, wanted {count}")
-    scenarios = dict(SCENARIOS, **(TWO_TURN_SCENARIOS if two_turn else {}), **(FOE_SCENARIOS if foe else {}),
-                     **(GAIN_SCENARIOS if gain else {}), **(PLAYER_GAIN_SCENARIOS if player else {}))
+    scenarios = dict(SCENARIOS if older else {"nothing missing": SCENARIOS["nothing missing"]},
+                     **(TWO_TURN_SCENARIOS if two_turn else {}), **(FOE_SCENARIOS if foe else {}),
+                     **(GAIN_SCENARIOS if gain else {}), **(PLAYER_GAIN_SCENARIOS if player else {}),
+                     **(PAIR_SCENARIOS if pair else {}))
     scenarios["whole archive"] = (None, total_cases, total_negatives, total_mutations, [])
     before, failed = digest(args.work / "runs"), 0
     for name, (removed, lost_cases, lost_negatives, lost_mutations, texts) in scenarios.items():

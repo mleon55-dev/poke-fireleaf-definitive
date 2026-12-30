@@ -61,6 +61,17 @@
 --   replace  Meowth knocks out a Rattata lead with Body Slam, the trainer sends
 --            Porygon out, and the theft comes on the next turn.
 --
+-- "pair-<move>-ko-<route>-<side>" cases: the same gain in a double battle
+-- (Twins), then the theft. "own" has the player's holder, 1 HP, copy from a foe
+-- and a foe steals from it, with the foe flagged as above; "foe" has the foe's
+-- holder copy from the player and the player steals from it. The donor is a
+-- Meowth, the attacker a Pidgey (Keen Eye, so the two possible donors differ)
+-- and the holder's partner a Rattata. PAIR_SLOTS gives each one's battler.
+--   roleplay  The player chooses the donor in the target menu; a foe's AI
+--             target is fixed through Random.
+--   trace     Random is fixed where Trace picks between the two, and the donor
+--             is read back from the game afterwards.
+--
 -- Records, one per line:
 --   msg|text                          each new battle message
 --   state|tag|hp,item,ability,species (x4)
@@ -79,7 +90,10 @@
 --                                     *-trace-switch and *-trace-replace only
 --   copy|route|holder|donor|holderAbility|donorAbility|holderItem
 --                                     as Role Play or Trace is about to copy;
---                                     a Trace case also has state|entry
+--                                     a Trace case also has state|entry. A
+--                                     pair-* Trace records it once the donor
+--                                     is chosen, with the holder's Ability as
+--                                     it was at state|entry
 --   grudge|holderStatuses3            before the move under test; Grudge cases
 --   after|hp0|hp1|hp2|hp3             as the move under test finishes
 --   end|key=value                     read back after the battle
@@ -108,7 +122,8 @@ local STENCH, STICKY_HOLD, PICKUP, TRACE = 1, 60, 53, 36
 local STATUS3_TRACE, ABILITYEFFECT_TRACE = 1 << 20, 11
 local ELECTRODE, BRICK_BREAK, SHADOW_PUNCH = 101, 280, 325
 local MON_DATA_PP1 = 17
-local NUGGET, PEARL = 110, 106
+local NUGGET, PEARL, STARDUST = 110, 106, 108
+local KEEN_EYE = 51
 local FLAG_SYS_POKEMON_GET = 0x828
 local TRAINER_BEN, TRAINER_TWINS, TRAINER_SIZE = 89, 484, 0x28
 local TRAINER_MON_SIZE = 16 -- struct TrainerMonItemCustomMoves
@@ -224,9 +239,30 @@ for name, move in pairs({["thief"] = THIEF, ["covet"] = COVET}) do
         end
     end
 end
+-- Cases where the holder gains its Ability in a double battle. Battlers 0 and 2
+-- are the player's. Thief and Covet mirror each other.
+local PAIR_SLOTS = {
+    own = {thief = {holder = 2, attacker = 1, donor = 3, bystander = 0},
+           covet = {holder = 0, attacker = 3, donor = 1, bystander = 2}},
+    foe = {thief = {holder = 1, attacker = 0, donor = 2, bystander = 3},
+           covet = {holder = 3, attacker = 2, donor = 0, bystander = 1}},
+}
+for name, move in pairs({["thief"] = THIEF, ["covet"] = COVET}) do
+    for suffix, donor in pairs({[""] = STICKY_HOLD, ["-plain"] = false}) do
+        for _, route in ipairs({"roleplay", "trace"}) do
+            for side, slots in pairs(PAIR_SLOTS) do
+                SCENARIOS["pair-" .. name .. "-ko-" .. route .. "-" .. side .. suffix] = case {move = move,
+                    pair = side, slots = slots[name], gain = route, double = true, ability = STENCH,
+                    meowthAbility = donor or nil, holderSpecies = route == "trace" and PORYGON or nil,
+                    level = side == "own" and 50 or 5}
+            end
+        end
+    end
+end
 local linked = CFG.scenario:sub(1, 5) == "link-"
 local scenario = assert(SCENARIOS[linked and CFG.scenario:sub(6) or CFG.scenario], "unknown scenario")
-local holderSlot = scenario.foeDouble and HOLDER or scenario.enemy and 0 or 1
+local holderSlot = scenario.pair and scenario.slots.holder
+                   or scenario.foeDouble and HOLDER or scenario.enemy and 0 or 1
 local holderSpecies = scenario.holderSpecies or GRIMER
 
 local out = assert(io.open(CFG.log, "w"))
@@ -395,7 +431,17 @@ local function setBreakpoints()
             if within(caller, CFG.sites.BattleAI_SetupAIData) then force(HOLDER) end
             if within(caller, CFG.sites.BattleAI_ChooseMoveOrAction) then force(1) end
         end
-        local attacker = scenario.foeDouble and FOE or 1 - holderSlot
+        if scenario.pair then
+            -- The foe's AI aims at the holder it will steal from, or at the
+            -- donor it will copy. Trace takes the donor.
+            local aim = scenario.pair == "own" and holderSlot or scenario.slots.donor
+            if within(caller, CFG.sites.BattleAI_SetupAIData) then force(aim) end
+            if within(caller, CFG.sites.BattleAI_ChooseMoveOrAction) then force(1) end
+            if scenario.gain == "trace" and not copySeen and within(caller, CFG.sites.AbilityBattleEffects) then
+                force(scenario.slots.donor >= 2 and 1 or 0)
+            end
+        end
+        local attacker = scenario.pair and scenario.slots.attacker or scenario.foeDouble and FOE or 1 - holderSlot
         if armed and not hitSeen and within(caller, CFG.sites.Cmd_accuracycheck)
            and emu:read8(S.gBattlerAttacker) == attacker and emu:read16(S.gCurrentMove) == scenario.move then
             hitSeen = true
@@ -419,6 +465,24 @@ local function setBreakpoints()
                 logCopy(emu:read8(S.gBattlerAttacker), emu:read8(S.gBattlerTarget))
             end
         end, S.Cmd_trycopyability)
+    elseif scenario.pair then
+        -- Trace picks between two foes, so the donor is read as the script that
+        -- announces the copy is pushed.
+        local original
+        emu:setBreakpoint(function()
+            if original or not battleStarted then return end
+            if emu:readRegister("r0") & 0xFF ~= ABILITYEFFECT_TRACE then return end
+            if emu:read32(S.gStatuses3 + 4 * holderSlot) & STATUS3_TRACE == 0 then return end
+            original = emu:read8(mon(holderSlot, 0x20))
+            logState("entry")
+        end, S.AbilityBattleEffects)
+        emu:setBreakpoint(function()
+            if copySeen or not original or emu:readRegister("r0") ~= S.BattleScript_TraceActivates then return end
+            copySeen = true
+            local donor = emu:read8(S.gActiveBattler)
+            log("copy", "trace", holderSlot, donor, original, emu:read8(mon(donor, 0x20)),
+                emu:read16(mon(holderSlot, 0x2E)))
+        end, S.BattleScriptPushCursorAndCallback)
     elseif scenario.gain == "trace" then
         emu:setBreakpoint(function()
             if copySeen or not battleStarted or emu:readRegister("r0") & 0xFF ~= ABILITYEFFECT_TRACE then return end
@@ -457,7 +521,7 @@ local function setBreakpoints()
     end
 
     emu:setBreakpoint(function()
-        if (scenario.enemy or scenario.foeDouble) and armed and not savedOpponent
+        if (scenario.enemy or scenario.foeDouble or scenario.pair == "own") and armed and not savedOpponent
            and emu:read8(S.gBattleCommunication + 3) == MOVE_EFFECT_STEAL_ITEM then
             savedOpponent = emu:read16(S.gTrainerBattleOpponent_A)
             emu:write16(S.gTrainerBattleOpponent_A, SECRET_BASE)
@@ -573,14 +637,44 @@ local function patchSpecies()
         patchRom(at, scenario.meowthAbility)
         patchRom(at + 1, scenario.meowthAbility)
     end
+    if scenario.pair then -- the donor that is not wanted; left as it is
+        at = S.gSpeciesInfo + SPECIES_INFO_SIZE * PIDGEY + ABILITIES
+        assert(emu:read8(at) == KEEN_EYE and emu:read8(at + 1) == 0, "unexpected Pidgey Abilities")
+    end
     if scenario.holderSpecies then -- left as it is
         at = S.gSpeciesInfo + SPECIES_INFO_SIZE * scenario.holderSpecies + ABILITIES
         assert(emu:read8(at) == TRACE and emu:read8(at + 1) == 0, "unexpected Porygon Abilities")
     end
 end
 
+-- One side of a pair-* case, {species, level, item, moves} in battler order.
+-- "side" is 0 for the player and 1 for the foe.
+local function pairSide(side)
+    local members = {}
+    for battler = side, side + 2, 2 do
+        local member
+        if battler == scenario.slots.holder then
+            local moves = side == 0 and {SPLASH, ROLE_PLAY}
+                          or scenario.gain == "roleplay" and {ROLE_PLAY, ROLE_PLAY, ROLE_PLAY, ROLE_PLAY}
+                          or {SPLASH}
+            member = {holderSpecies, scenario.level, scenario.item, moves}
+        elseif battler == scenario.slots.attacker then
+            member = {PIDGEY, scenario.pair == "own" and 5 or 50, 0,
+                      side == 0 and {scenario.move, SPLASH, BODY_SLAM} or {SPLASH, scenario.move}}
+        elseif battler == scenario.slots.donor then
+            member = {MEOWTH, scenario.pair == "own" and 5 or 50, PEARL, {SPLASH}}
+        else
+            member = {RATTATA, scenario.pair == "own" and 50 or 5, STARDUST,
+                      side == 0 and {SPLASH, BODY_SLAM} or {SPLASH}}
+        end
+        members[#members + 1] = member
+    end
+    return members
+end
+
 local FOE_HOLDER_PARTY -- {species, level, item, move in all four slots}
 local function foeParty()
+    if scenario.pair then return pairSide(1) end
     if scenario.foeDouble then
         return {{RATTATA, 5, 0, {SPLASH, scenario.move}}, {PIDGEY, 5, 0, SPLASH}}
     end
@@ -626,6 +720,7 @@ local function patchTrainer()
 end
 
 local function playerParty()
+    if scenario.pair then return pairSide(0) end
     if scenario.foeDouble then
         return {{scenario.mate[1], 50, 0, scenario.mate[2]}, {GRIMER, scenario.level, scenario.item, scenario.holderMoves}}
     end
@@ -660,6 +755,7 @@ local function startBattle()
     -- Current HP of the second party Pokemon, so any hit knocks the holder out.
     if scenario.foeDouble then emu:write16(S.gPlayerParty + 100 + 86, 1) end
     if scenario.holderHp then emu:write16(S.gPlayerParty + 86, scenario.holderHp) end
+    if scenario.pair == "own" then emu:write16(S.gPlayerParty + holderSlot // 2 * 100 + 86, 1) end
     patchTrainer()
     emu:write32(S.gRngValue, BATTLE_SEED)
     battleStarted = true
@@ -759,6 +855,54 @@ local function finish()
     log("end", "foeFaints=" .. emu:read8(S.gBattleResults + 1))
 end
 
+-- One turn of a pair-* case. "actor" is one of the player's battlers and "move"
+-- its {slot, target}; "other" is its partner's. A fainted battler gets no menu.
+local function pairTurn(actor, move, other)
+    local first, second = move, other
+    if actor == 2 then first, second = other, move end
+    if hp(0) > 0 then
+        chooseMove(0, first[1], first[2])
+        if hp(2) > 0 then
+            waitFor("partner's menu", 900, function() return awaitingAction(2) end)
+            wait(40)
+        end
+    end
+    if hp(2) > 0 then chooseMove(2, second[1], second[2]) end
+    wait(30)
+end
+
+local function playPair()
+    local slots, own = scenario.slots, scenario.pair == "own"
+    local actor = own and slots.holder or slots.attacker
+    if not own and scenario.gain == "roleplay" then
+        pairTurn(actor, {1}, {0}) -- both Splash while the foe's holder uses Role Play
+        assert(advance() == "menu", "no menu after the setup turn")
+        logState("setup")
+    end
+    armed = true
+    if own then
+        pairTurn(actor, scenario.gain == "roleplay" and {1, slots.donor} or {0}, {0})
+    else
+        pairTurn(actor, {0, slots.holder}, {0})
+    end
+    local where = advance()
+    if where == "menu" then checkpoint("next") end
+    for _ = 1, 8 do
+        if where == "field" then break end
+        if own then
+            -- Only the holder's partner is left: Body Slam, one foe at a time.
+            -- With one foe left the game asks for no target.
+            local target = hp(slots.attacker) > 0 and hp(slots.donor) > 0 and slots.attacker or nil
+            pairTurn(slots.bystander, {1, target}, {0})
+        else
+            pairTurn(slots.attacker, {2, slots.bystander}, {0})
+        end
+        where = advance()
+    end
+    assert(where == "field", "battle did not end")
+    finish()
+end
+
 local function play()
     assert(advance() == "menu", "no first menu")
     if not scenario.route then
@@ -769,6 +913,7 @@ local function play()
     checkpoint("before")
     if scenario.foeDouble then logPP("before", FOE, "foepp") end
     scenario.startHp = hp(holderSlot)
+    if scenario.pair then return playPair() end
     if scenario.dbond then
         turn(1) -- Splash while the foe sets Destiny Bond
         assert(advance() == "menu", "no second menu")

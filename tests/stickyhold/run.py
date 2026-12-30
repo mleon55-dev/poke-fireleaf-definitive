@@ -53,6 +53,12 @@ negative control is that retail's logs fail the fixed expectations.
 --roms names a folder holding the built .gba and .elf files, which are only
 read; the default is the repository.
 
+The "pair-*" cases are that gain in a double battle, with the holder on the
+player's side ("-own") or the foe's ("-foe"). Besides the above they record every
+battler's picture and item, and the logs name donor, recipient, attacker and
+target by battler. They have no link-* form. An archive of these cases alone is
+replayed without asking for any other.
+
 To run the build from before the fix, keep its .gba and .elf in a folder; the
 default is build/stickyhold-test/prefix/. It must behave as stock does.
 
@@ -80,7 +86,8 @@ sys.path.insert(0, str(HERE.parent / "roamer"))
 from run import autorun_entry, build_stub, tool  # noqa: E402
 
 SITES = ["Cmd_critcalc", "Cmd_adjustnormaldamage", "Cmd_accuracycheck",
-         "BattleAI_SetupAIData", "BattleAI_ChooseMoveOrAction", "FindMonWithFlagsAndSuperEffective"]
+         "BattleAI_SetupAIData", "BattleAI_ChooseMoveOrAction", "FindMonWithFlagsAndSuperEffective",
+         "AbilityBattleEffects"]
 SYMBOLS = SITES + """CB2_Overworld BattleMainCB2 CB2_UpdatePartyMenu gMain gPlayerParty gBattleMons
 gBattlerControllerFuncs HandleInputChooseMove HandleInputChooseTarget gDisplayedStringBattle gRngValue
 gMultiUsePlayerCursor gTrainers gTrainerBattleOpponent_A HandleFaintedMonActions SetMoveEffect
@@ -88,7 +95,8 @@ gBattleCommunication gSprites gMultiuseSpriteTemplate gBattlerSpriteIds gBattleO
 gSpeciesInfo gSaveBlock2Ptr Cmd_openpartyscreen Random ZeroPlayerPartyMons ScriptGiveMon SetMonMoveSlot FlagSet
 gStatuses3 gBattlerAttacker gBattlerTarget gCurrentMove gCurrMovePos
 StartTrainerBattle GetMonData3 Cmd_jumpifword Cmd_tryfaintmon gBattleTypeFlags gBattlescriptCurrInstr
-BattleScript_StickyHoldActivates BattleScript_MoveEnd Cmd_trycopyability AbilityBattleEffects
+BattleScript_StickyHoldActivates BattleScript_MoveEnd Cmd_trycopyability
+gActiveBattler BattleScriptPushCursorAndCallback BattleScript_TraceActivates
 Cmd_switchindataupdate Cmd_switchineffects BattleScript_DoSwitchOut BattleScript_PursuitDmgOnSwitchOut
 BattleScript_FaintedMonSendOutNew BattleScript_FaintedMonEnd""".split()
 BATTLE_TYPE_DOUBLE, BATTLE_TYPE_LINK, BATTLE_TYPE_TRAINER = 1 << 0, 1 << 1, 1 << 3
@@ -121,9 +129,18 @@ SWITCHIN_CASES = [f"{move}-ko-trace-{how}{control}" for move in ("thief", "covet
                   for how in ("switch", "replace") for control in ("", "-plain")]
 SWITCHIN_NOTE = "trace-switchin-cases.txt"
 ELECTRODE = 101  # the lead that the AI switches out
+# The same gain in a double battle: "own" is the player's holder, "foe" the trainer's.
+PAIR_CASES = [f"pair-{move}-ko-{route}-{side}{control}" for move in ("thief", "covet")
+              for route in ("roleplay", "trace") for side in ("own", "foe") for control in ("", "-plain")]
+PAIR_NOTE = "gained-ability-doubles-cases.txt"
+# (holder, attacker, donor, holder's partner) by battler; 0 and 2 are the player's.
+# Thief and Covet mirror each other, so every battler takes each of the first three.
+PAIR_SLOTS = {("own", "thief"): (2, 1, 3, 0), ("own", "covet"): (0, 3, 1, 2),
+              ("foe", "thief"): (1, 0, 2, 3), ("foe", "covet"): (3, 2, 0, 1)}
 NUGGET, PEARL, STICKY_HOLD = 110, 106, 60
 STENCH, PICKUP, STATUS3_GRUDGE = 1, 53, 1 << 14
 TRACE, PORYGON = 36, 137
+KEEN_EYE, STARDUST = 51, 108
 ABILITY_NAMES = {STICKY_HOLD: "STICKY HOLD", PICKUP: "PICKUP"}
 SPLASH, BODY_SLAM, SKILL_SWAP = 150, 34, 285
 MOVE_IDS = {"thief": 168, "covet": 343}
@@ -191,8 +208,9 @@ def parse_text(text):
               "faintstep": [], "flagset": [], "secretbase": [], "restored": [], "switchin": [], "order": []}
     for line in text.splitlines():
         kind, *fields = line.split("|")
-        # The order of the records a switch-in case rests on. Only the first
-        # switchin counts: the foe's next Pokemon makes another one later.
+        # The order of the records the switch-in and pair-* cases rest on, repeats
+        # included. Only the first switchin counts: the foe's next Pokemon makes
+        # another one later.
         if kind in ("copy", "hit") or (kind == "switchin" and kind not in result["order"]):
             result["order"].append(kind)
         if kind == "msg":
@@ -625,7 +643,160 @@ def judge_foe(kind, name, seen):
     return problems, " ".join(detail)
 
 
+def pair_case(name):
+    """A pair-* name as (move, route, side, battlers)."""
+    _, move, _, route, side = name.split("-")[:5]
+    return move, route, side, PAIR_SLOTS[side, move]
+
+
+def missing_pair_records(kind, name, seen):
+    """The same for a pair-* case."""
+    _, route, side, _ = pair_case(name)
+    lost_faint = affected(name) and kind != "fixed"
+    tags = ["before", "sticky" if sticky_case(name) else "stole", "exp", "next", "trainer"]
+    if not lost_faint:
+        tags.append("fainted")
+    states = tags + ["hit", "after"]
+    states += ["entry"] if route == "trace" else ["setup"] if side == "foe" else []
+    missing = [f"state|{tag}" for tag in states if tag not in seen["state"]]
+    missing += [f"sprites|{tag}" for tag in tags if tag not in seen["sprites"]]
+    missing += [record for record in ("copy", "hit", "started", "after", "done") if record not in seen]
+    missing += [f"end|{key}" for key in sorted(END_KEYS - set(seen["end"]))]
+    return missing
+
+
+def judge_pair(kind, name, seen):
+    """A double battle in which the holder copies the donor's Ability and the
+    attacker on the other side then knocks it out with Thief or Covet."""
+    if "error" in seen:
+        return [f"the script stopped: {seen['error']}"], ""
+    missing = missing_pair_records(kind, name, seen)
+    if missing:
+        return [f"missing records: {', '.join(missing)}"], ""
+    move_name, route, side, (holder, attacker, donor, partner) = pair_case(name)
+    own = side == "own"
+    sticky, lost_faint = sticky_case(name), affected(name) and kind != "fixed"
+    move = MOVE_IDS[move_name]
+    gained = STICKY_HOLD if sticky else PICKUP
+    original, species, holder_name = ((TRACE, PORYGON, "PORYGON") if route == "trace"
+                                      else (STENCH, GRIMER, "GRIMER"))
+    problems = []
+
+    def require(what, got, wanted):
+        if got != wanted:
+            problems.append(f"{what} {got}, wanted {wanted}")
+
+    def by_battler(of_holder, of_attacker, of_donor, of_partner):
+        row = [None] * 4
+        row[holder], row[attacker], row[donor], row[partner] = of_holder, of_attacker, of_donor, of_partner
+        return row
+
+    states = seen["state"]
+
+    def column(tag, field):
+        return [row[field] for row in states[tag]]
+
+    # Who copied from whom. The donor is the game's own record of it.
+    require("copy record (route, holder, donor, holder Ability, donor Ability, holder item)", seen["copy"],
+            [route, holder, donor, original, gained, NUGGET])
+    order = seen["order"]
+    require("number of copy records", order.count("copy"), 1)
+    if order.index("copy") > order.index("hit"):
+        problems.append("copy record follows the theft hit")
+    require("species by battler at the hit", column("hit", 3), by_battler(species, PIDGEY, MEOWTH, RATTATA))
+    before_copy = "entry" if route == "trace" else "before"
+    copied = "before" if route == "trace" else "hit" if own else "setup"
+    third = states["before"][partner][2]  # Run Away or Guts, by personality
+    for tag, ability, when in ((before_copy, original, "before the copy"), (copied, gained, "after the copy"),
+                               ("hit", gained, "at the hit"), ("after", gained, "after the move")):
+        require(f"Abilities {when}", column(tag, 2), by_battler(ability, KEEN_EYE, gained, third))
+
+    hitter, target, used, slot, _, flags = seen["hit"]
+    require("hit (attacker, target, move, slot)", (hitter, target, used, slot), (attacker, holder, move, int(own)))
+    require("battle flags at the hit (double, link, trainer)",
+            tuple(bool(flags & bit) for bit in (BATTLE_TYPE_DOUBLE, BATTLE_TYPE_LINK, BATTLE_TYPE_TRAINER)),
+            (True, False, True))
+
+    # HP and items, battler by battler. Only the holder loses HP.
+    full = column("before", 0)
+    if own:
+        require("holder HP before the move", full[holder], 1)
+    require("every battler alive before the move", all(full), True)
+    require("HP at the hit", column("hit", 0), full)
+    left = by_battler(0, full[attacker], full[donor], full[partner])
+    require("HP after the move", column("after", 0), left)
+    require("HP after the move, after record", seen["after"], left)
+    held = by_battler(NUGGET, 0, PEARL, STARDUST)
+    moved = by_battler(NUGGET, 0, PEARL, STARDUST) if sticky else by_battler(0, NUGGET, PEARL, STARDUST)
+    for tag, wanted, when in (("before", held, "before the move"), ("hit", held, "at the hit"),
+                              ("after", moved, "after the move")):
+        require(f"items {when}", column(tag, 1), wanted)
+    # Nothing may change anyone's HP between the theft and the next turn, so who is
+    # alive then comes from the HP verified after the theft, not from that record.
+    require("HP at the next turn", column("next", 0), left)
+    # Giving Exp. Points clears a fainted battler's item, in retail and Definitive
+    # alike, so later records show the items of the living only.
+    for tag, hp, when in (("next", left, "at the next turn"),
+                          ("trainer", column("trainer", 0), "on the trainer's screen")):
+        require(f"items {when}", column(tag, 1), [moved[b] if hp[b] else 0 for b in range(4)])
+
+    prefix = {battler: "" if battler in (0, 2) else "Foe " for battler in range(4)}
+    verb = "TRACED" if route == "trace" else "copied"
+    message = f"{prefix[holder]}{holder_name} {verb} {prefix[donor]}MEOWTH's {ABILITY_NAMES[gained]}!"
+    require(f"copy messages '{message}'", sum(m == message for m in seen["msgs"]), 1)
+    require("copy messages of either kind", count(seen, " TRACED ") + count(seen, " copied "), 1)
+    require("Sticky Hold messages", count(seen, "STICKY HOLD made"), int(sticky))
+    theft = f"{prefix[attacker]}PIDGEY stole {prefix[holder]}{holder_name}'s NUGGET!"
+    require(f"theft messages '{theft}'", sum(m == theft for m in seen["msgs"]), int(not sticky))
+    require("theft messages of any kind", count(seen, "stole"), int(not sticky))
+    fainted = sum(m.strip() == f"{prefix[holder]}{holder_name} fainted!" for m in seen["msgs"])
+    require("holder faint messages", fainted, int(not lost_faint))
+
+    # The knockout goes on the holder's side's counter.
+    end = seen["end"]
+    require("battle outcome", end["outcome"], 1)
+    wanted = (int(not lost_faint), 2) if own else (0, 2 - int(lost_faint))
+    require("faint counts (player, foe)", (end["playerFaints"], end["foeFaints"]), wanted)
+    saved = {}  # the player's two Pokemon by party slot: (item, HP, friendship)
+    if own:
+        saved[holder // 2] = (moved[holder], 0, 70 if lost_faint else 69)
+        saved[partner // 2] = (STARDUST, full[partner], 70)
+    else:
+        saved[attacker // 2] = (moved[attacker], full[attacker], 70)
+        saved[donor // 2] = (PEARL, full[donor], 70)
+    for index, field in enumerate(("item", "hp", "friendship")):
+        require(f"saved {field} by party slot", (end[f"party0_{field}"], end[f"party1_{field}"]),
+                (saved[0][index], saved[1][index]))
+
+    # Every battler's picture, identified by the sprite it had before the move.
+    _, drawn, owned = seen["sprites"]["before"]
+    pictures = {b: (i, b, s) for i, b, s, _, _ in drawn if i == owned[b]}
+    require("species drawn before the move", [pictures.get(b, (0, 0, 0))[2] for b in range(4)],
+            by_battler(species, PIDGEY, MEOWTH, RATTATA))
+    require("pictures drawn before the move", len(drawn), 4)
+    detail = []
+    for tag in ("exp", "next", "trainer"):
+        still, drawn, _ = seen["sprites"][tag]
+        listed = [picture[:3] for picture in drawn]
+        shown = [b for b in range(4) if pictures.get(b) in listed]
+        hp = left if tag == "next" else column(tag, 0)
+        wanted = [b for b in range(4) if hp[b] > 0 or (lost_faint and b == holder)]
+        detail.append(f"{tag}:drawn={shown}")
+        require(f"battlers drawn at {tag}", shown, wanted)
+        if bool(still) != lost_faint:
+            problems.append(f"holder picture {'still drawn' if still else 'gone'} at {tag}")
+        if tag != "trainer":  # the trainer's own picture uses the same template
+            require(f"other pictures at {tag}", [p for p in listed if p not in pictures.values()], [])
+
+    detail.insert(0, f"holder={holder} donor={donor} hit={hitter}>{target} "
+                     f"ability={states[before_copy][holder][2]}>{states['hit'][holder][2]} "
+                     f"items={column('after', 1)} faints=({end['playerFaints']}, {end['foeFaints']})")
+    return problems, " ".join(detail)
+
+
 def judge(kind, name, seen):
+    if name in PAIR_CASES:
+        return judge_pair(kind, name, seen)
     if name in FOE_CASES:
         return judge_foe(kind, name, seen)
     fixed = kind == "fixed"
@@ -740,6 +911,11 @@ def judge(kind, name, seen):
 
 def knockout_changes(name):
     """How the end values of a fixed affected case must differ from stock."""
+    if name in PAIR_CASES:
+        _, _, side, battlers = pair_case(name)
+        if side == "foe":
+            return {"foeFaints": 1}
+        return {"playerFaints": 1, f"party{battlers[0] // 2}_friendship": -1}
     if name in FOE_CASES:
         return {"playerFaints": 1, "party1_friendship": -1}
     if "dbond" in name:
@@ -780,14 +956,14 @@ def compare(kind, name, seen, stock):
     if differs:
         problems.append("end values against stock: "
                         + ", ".join(f"{k} {seen['end'].get(k)}, wanted {end.get(k)}" for k in differs))
-    said = sentences if name in FOE_CASES + PLAYER_GAIN_CASES else lambda log: log["msgs"]
+    said = sentences if name in FOE_CASES + PLAYER_GAIN_CASES + PAIR_CASES else lambda log: log["msgs"]
     if not changed and said(seen) != said(stock):
         problems.append("messages differ from stock")
-    if name in FOE_CASES + GAIN_CASES + PLAYER_GAIN_CASES + SWITCHIN_CASES:
+    if name in FOE_CASES + GAIN_CASES + PLAYER_GAIN_CASES + SWITCHIN_CASES + PAIR_CASES:
         # The same attacker hit the same holder from the same slot in both games.
         if seen.get("hit") != stock.get("hit"):
             problems.append(f"hit {seen.get('hit')}, wanted {stock.get('hit')} from stock")
-    if name in GAIN_CASES + PLAYER_GAIN_CASES + SWITCHIN_CASES and seen.get("copy") != stock.get("copy"):
+    if name in GAIN_CASES + PLAYER_GAIN_CASES + SWITCHIN_CASES + PAIR_CASES and seen.get("copy") != stock.get("copy"):
         problems.append(f"copy {seen.get('copy')}, wanted {stock.get('copy')} from stock")
     if name in SWITCHIN_CASES and seen["switchin"] != stock["switchin"]:
         problems.append(f"switch-in records {seen['switchin']}, wanted {stock['switchin']} from stock")
@@ -1247,6 +1423,139 @@ def replay_switchin(work):
     return failures
 
 
+def chain(*edits):
+    def edit(text):
+        for each in edits:
+            text = each(text)
+        return text
+    return edit
+
+
+def redraw(tag, battler, listed):
+    """Takes a battler's picture out of a sprites record, or (listed) puts back
+    the one it had before the move."""
+    def edit(text):
+        lines = text.splitlines()
+
+        def record(which):
+            found = [i for i, line in enumerate(lines) if line.startswith(f"sprites|{which}|")]
+            assert len(found) == 1, f"{len(found)} records begin with sprites|{which}|"
+            return found[0], lines[found[0]].split("|")
+
+        at, fields = record(tag)
+        pictures = fields[3].split()
+        theirs = [p for p in pictures if p.split(":")[1] == str(battler)]
+        if listed:
+            assert not theirs, f"sprites|{tag} already draws battler {battler}"
+            pictures += [p for p in record("before")[1][3].split() if p.split(":")[1] == str(battler)]
+        else:
+            assert theirs, f"sprites|{tag} draws no battler {battler}"
+            pictures = [p for p in pictures if p not in theirs]
+        fields[3] = " ".join(pictures)
+        lines[at] = "|".join(fields)
+        return "\n".join(lines)
+    return edit
+
+
+def copy_late(text):
+    """Moves the copy record to just after the theft hit."""
+    lines = text.splitlines()
+    copy, = [line for line in lines if line.startswith("copy|")]
+    lines.remove(copy)
+    at, = [i for i, line in enumerate(lines) if line.startswith("hit|")]
+    lines.insert(at + 1, copy)
+    return "\n".join(lines)
+
+
+def copy_twice(text):
+    lines = text.splitlines()
+    at, = [i for i, line in enumerate(lines) if line.startswith("copy|")]
+    lines.insert(at, lines[at])
+    return "\n".join(lines)
+
+
+def fallen(battler):
+    """A living battler made to look fainted at the next turn throughout: no HP,
+    no item and no picture, so only the HP from before can show it is wrong."""
+    def edit(text):
+        lines = redraw("next", battler, False)(text).splitlines()
+        at, = [i for i, line in enumerate(lines) if line.startswith("state|next|")]
+        fields = lines[at].split("|")
+        hp, item, *rest = fields[2 + battler].split(",")
+        assert int(hp) and int(item), f"battler {battler} has no HP or item to lose"
+        fields[2 + battler] = ",".join(["0", "0", *rest])
+        lines[at] = "|".join(fields)
+        return "\n".join(lines)
+    return edit
+
+
+# The same for the pair-* cases. A state record has battler N in field 2 + N; a
+# copy record is copy|route|holder|donor|... and a hit record hit|attacker|target.
+# Battlers (holder, attacker, donor, partner) are those in PAIR_SLOTS.
+PAIR_MUTATIONS = [
+    ("remove the Role Play record", "pair-thief-ko-roleplay-own", drop("copy|"), "missing records: copy"),
+    ("remove the Trace record", "pair-covet-ko-trace-foe", drop("copy|"), "missing records: copy"),
+    ("remove state at Trace entry", "pair-thief-ko-trace-own", drop("state|entry|"), "missing records: state|entry"),
+    ("remove state at the hit", "pair-covet-ko-roleplay-foe", drop("state|hit|"), "missing records: state|hit"),
+    ("remove the hit record", "pair-thief-ko-trace-foe", drop("hit|"), "missing records: hit"),
+    ("wrong donor, Role Play", "pair-thief-ko-roleplay-own", number("copy|", 3, 0, 3, 1), "copy record"),
+    ("wrong donor, Trace", "pair-covet-ko-trace-foe", number("copy|", 3, 0, 0, 2), "copy record"),
+    ("other donor's Ability gained", "pair-thief-ko-trace-own", number("state|hit|", 4, 2, 60, 51),
+     "Abilities at the hit"),
+    ("other donor named", "pair-covet-ko-trace-own",
+     change("msg|PORYGON TRACED Foe MEOWTH's STICKY HOLD!", "msg|PORYGON TRACED Foe PIDGEY's KEEN EYE!"),
+     "copy messages"),
+    ("wrong theft target", "pair-thief-ko-roleplay-foe", number("hit|", 2, 0, 1, 3), "hit (attacker, target"),
+    ("partner targeted", "pair-covet-ko-trace-own", number("hit|", 2, 0, 0, 2), "hit (attacker, target"),
+    ("wrong attacker", "pair-thief-ko-trace-own", number("hit|", 1, 0, 1, 3), "hit (attacker, target"),
+    ("partner's item taken", "pair-covet-ko-roleplay-own", number("state|after|", 4, 1, 108, 0),
+     "items after the move"),
+    ("donor's item taken", "pair-thief-ko-trace-foe", number("state|after|", 4, 1, 106, 0), "items after the move"),
+    ("item stolen through Sticky Hold", "pair-covet-ko-roleplay-foe", number("state|after|", 5, 1, 110, 0),
+     "items after the move"),
+    ("control steals nothing", "pair-thief-ko-roleplay-own-plain", number("state|after|", 3, 1, 110, 0),
+     "items after the move"),
+    ("control gains Sticky Hold", "pair-covet-ko-trace-foe-plain", number("state|hit|", 5, 2, 53, 60),
+     "Abilities at the hit"),
+    ("holder survives", "pair-thief-ko-roleplay-own", number("state|after|", 4, 0, 0, 1), "HP after the move"),
+    ("living partner's item gone later", "pair-thief-ko-roleplay-foe", number("state|next|", 5, 1, 108, 0),
+     "items at the next turn"),
+    ("retail count, own side", "pair-covet-ko-trace-own", change("end|playerFaints=1", "end|playerFaints=0"),
+     "faint counts (player, foe) (0, 2), wanted (1, 2)"),
+    ("retail count, foe side", "pair-thief-ko-trace-foe", change("end|foeFaints=2", "end|foeFaints=1"),
+     "faint counts (player, foe) (0, 1), wanted (0, 2)"),
+    ("counted on the other side", "pair-thief-ko-roleplay-own",
+     chain(change("end|playerFaints=1", "end|playerFaints=0"), change("end|foeFaints=2", "end|foeFaints=3")),
+     "faint counts (player, foe) (0, 3), wanted (1, 2)"),
+    ("remove Exp. sprites", "pair-covet-ko-roleplay-own", drop("sprites|exp|"), "missing records: sprites|exp"),
+    ("remove next-turn sprites", "pair-thief-ko-trace-foe", drop("sprites|next|"), "missing records: sprites|next"),
+    ("remove trainer-screen sprites", "pair-covet-ko-trace-own", drop("sprites|trainer|"),
+     "missing records: sprites|trainer"),
+    ("remove first sprites", "pair-thief-ko-roleplay-foe", drop("sprites|before|"),
+     "missing records: sprites|before"),
+    ("partner's picture gone", "pair-thief-ko-roleplay-foe", redraw("next", 3, False), "battlers drawn at next"),
+    ("donor's picture gone", "pair-covet-ko-roleplay-foe", redraw("trainer", 0, False), "battlers drawn at trainer"),
+    ("holder's picture left", "pair-covet-ko-trace-foe", redraw("next", 3, True), "battlers drawn at next"),
+    ("holder marked as drawn", "pair-thief-ko-trace-own", number("sprites|next|", 2, 0, 0, 1),
+     "holder picture still drawn at next"),
+    ("remove faint message", "pair-thief-ko-trace-own", drop("msg|PORYGON fainted"),
+     "holder faint messages 0, wanted 1"),
+    ("remove theft message", "pair-covet-ko-trace-foe-plain", drop("msg|PIDGEY stole"), "theft messages"),
+    ("remove saved item", "pair-covet-ko-roleplay-own-plain", drop("end|party0_item="),
+     "missing records: end|party0_item"),
+]
+# Copy order and next-turn HP, for both routes with the holder on either side.
+for move, route, side in (("thief", "roleplay", "own"), ("covet", "roleplay", "foe"),
+                          ("covet", "trace", "own"), ("thief", "trace", "foe")):
+    name, where = f"pair-{move}-ko-{route}-{side}", f"{route}, {side}"
+    PAIR_MUTATIONS += [
+        (f"copy after hit, {where}", name, copy_late, "copy record follows the theft hit"),
+        (f"copy twice, {where}", name, copy_twice, "number of copy records 2, wanted 1"),
+        (f"partner gone, {where}", name, fallen(PAIR_SLOTS[side, move][3]), "HP at the next turn"),
+    ]
+PAIR_MUTATIONS = [(f"pair: {what}", *rest) for what, *rest in PAIR_MUTATIONS]
+
+
 def replay(work, player_only=False):
     """Judge the archived logs. Reads only; no ROM, ELF or emulator is used.
 
@@ -1261,36 +1570,48 @@ def replay(work, player_only=False):
             total.update(log.parent.name.encode() + log.read_bytes())
         return total.hexdigest()
 
+    def logged(names):
+        return any((runs / f"{label}-{game}{suffix}-{name}" / "run.log").is_file()
+                   for label, suffix in (("stock", "_rev1"), ("prefix", ""), ("fixed", ""))
+                   for game in ("firered", "leafgreen") for name in names)
+
     def archived(note, names):
-        return (work / note).is_file() or any(
-            (runs / f"{label}-{game}{suffix}-{name}" / "run.log").is_file()
-            for label, suffix in (("stock", "_rev1"), ("prefix", ""), ("fixed", ""))
-            for game in ("firered", "leafgreen") for name in names)
+        return (work / note).is_file() or logged(names)
 
     player = player_only or archived(PLAYER_GAIN_NOTE, PLAYER_GAIN_CASES)
     gain = player or archived(GAIN_NOTE, GAIN_CASES)
     foe = gain or archived(FOE_NOTE, FOE_CASES)
     two_turn = foe or archived(TWO_TURN_NOTE, TWO_TURN_CASES)
-    local = (CASES + (TWO_TURN_CASES if two_turn else []) + (FOE_CASES if foe else [])
-             + (GAIN_CASES if gain else []) + (PLAYER_GAIN_CASES if player else []))
-    mutations = (MUTATIONS + (TWO_TURN_MUTATIONS if two_turn else []) + (FOE_MUTATIONS if foe else [])
-                 + (GAIN_MUTATIONS if gain else []) + (PLAYER_GAIN_MUTATIONS if player else []))
-    rev0, prefixed = REV0_CASES, True
+    pair = not player_only and archived(PAIR_NOTE, PAIR_CASES)
+    switchin = not player_only and archived(SWITCHIN_NOTE, SWITCHIN_CASES)
+    # An archive made for the pair-* cases only.
+    alone = pair and not two_turn and not switchin and not logged(CASES)
+    local = (([] if alone else CASES) + (TWO_TURN_CASES if two_turn else []) + (FOE_CASES if foe else [])
+             + (GAIN_CASES if gain else []) + (PLAYER_GAIN_CASES if player else [])
+             + (PAIR_CASES if pair else []))
+    mutations = (([] if alone else MUTATIONS) + (TWO_TURN_MUTATIONS if two_turn else [])
+                 + (FOE_MUTATIONS if foe else []) + (GAIN_MUTATIONS if gain else [])
+                 + (PLAYER_GAIN_MUTATIONS if player else []) + (PAIR_MUTATIONS if pair else []))
+    rev0, prefixed = [] if alone else REV0_CASES, True
     if player_only:
         local, mutations, rev0 = PLAYER_GAIN_CASES, PLAYER_GAIN_MUTATIONS, []
         # Only these cases' own logs count: older pre-fix runs say nothing about them.
         prefixed = any((runs / f"prefix-{game}-{name}" / "run.log").is_file()
                        for game in ("firered", "leafgreen") for name in PLAYER_GAIN_CASES)
         two_turn = foe = gain = True  # not judged, and nothing to say about them
-    switchin = not player_only and archived(SWITCHIN_NOTE, SWITCHIN_CASES)
-    if not two_turn:
-        print(f"older archive: the {len(TWO_TURN_CASES)} two-turn cases are not judged")
-    if not foe:
-        print(f"older archive: the {len(FOE_CASES)} foe-* cases are not judged")
-    if not gain:
-        print(f"older archive: the {len(GAIN_CASES)} roleplay and trace cases are not judged")
-    if not player:
-        print(f"older archive: the {len(PLAYER_GAIN_CASES)} player-side cases are not judged")
+    if alone:
+        print(f"doubles-gain archive: only the {len(PAIR_CASES)} pair-* cases are judged")
+    else:
+        if not two_turn:
+            print(f"older archive: the {len(TWO_TURN_CASES)} two-turn cases are not judged")
+        if not foe:
+            print(f"older archive: the {len(FOE_CASES)} foe-* cases are not judged")
+        if not gain:
+            print(f"older archive: the {len(GAIN_CASES)} roleplay and trace cases are not judged")
+        if not player:
+            print(f"older archive: the {len(PLAYER_GAIN_CASES)} player-side cases are not judged")
+        if not player_only and not pair:
+            print(f"older archive: the {len(PAIR_CASES)} pair-* cases are not judged")
     if not prefixed:
         print("no pre-fix logs: the pre-fix build is not judged")
     before, failures, replayed = digest(), [], 0
@@ -1479,9 +1800,9 @@ def main():
     parser.add_argument("--revision", choices=("0", "1"), default="1", help="stock revision to compare with")
     parser.add_argument("--builds", nargs="+", default=["stock", "prefix", "fixed"],
                         choices=["stock", "prefix", "fixed"])
-    every = CASES + TWO_TURN_CASES + FOE_CASES + GAIN_CASES + PLAYER_GAIN_CASES + SWITCHIN_CASES
+    every = CASES + TWO_TURN_CASES + FOE_CASES + GAIN_CASES + PLAYER_GAIN_CASES + SWITCHIN_CASES + PAIR_CASES
     parser.add_argument("--scenarios", nargs="+", choices=every + LINK_CASES,
-                        help="default: the 60 local cases, or 8 with --player-gain")
+                        help="default: the 76 local cases, or 8 with --player-gain")
     parser.add_argument("--player-gain", action="store_true",
                         help="run or replay only the enemy-*-roleplay and enemy-*-trace cases")
     parser.add_argument("--link-guard", action="store_true", help="also run the link-* branch cases")
@@ -1527,6 +1848,8 @@ def main():
         (work / PLAYER_GAIN_NOTE).write_text("This archive has player-side cases; --replay needs all of them.\n")
     if set(args.scenarios) & set(SWITCHIN_CASES):
         (work / SWITCHIN_NOTE).write_text("This archive has switch-in cases; --replay needs all of them.\n")
+    if set(args.scenarios) & set(PAIR_CASES):
+        (work / PAIR_NOTE).write_text("This archive has pair-* cases; --replay needs all of them.\n")
     stub = build_stub(args, work)
     tables = {label: symbols(args, rom) for label, rom in roms.items()}
     failed = {label: 0 for label in roms}
