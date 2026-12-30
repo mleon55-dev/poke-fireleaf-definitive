@@ -7811,6 +7811,10 @@ Move_SOFT_BOILED:
 	loadspritegfx ANIM_TAG_THIN_RING
 	loadspritegfx ANIM_TAG_BLUE_STAR
 	monbg ANIM_ATK_PARTNER
+.ifdef FIRELEAF_DEFINITIVE
+	@ The egg is semi-transparent: don't inherit blending an earlier move left on.
+	blendoff
+.endif
 	playsewithpan SE_M_TAIL_WHIP, SOUND_PAN_ATTACKER
 	createvisualtask AnimTask_ShakeMon, 2, ANIM_ATTACKER, 0, 2, 6, 1
 	createsprite gSoftBoiledEggSpriteTemplate, ANIM_ATTACKER, 4, 0, 16, 0
