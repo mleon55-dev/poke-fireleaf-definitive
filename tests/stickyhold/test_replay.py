@@ -238,8 +238,10 @@ def main():
     args.work = args.work or (WORK.with_name("stickyhold-player-gain") if args.player_gain else WORK)
     if args.player_gain:
         player_main(args)
-    # Link-branch logs are not replayed, so they do not count.
-    logs = sorted(log for log in (args.work / "runs").glob("*/run.log") if "-link-" not in log.parent.name)
+    # Link-branch logs are not replayed, so they do not count. The switch-in
+    # group is replayed on its own and is left out of the copies.
+    logs = sorted(log for log in (args.work / "runs").glob("*/run.log")
+                  if not any(part in log.parent.name for part in ("-link-", "-ko-trace-switch", "-ko-trace-replace")))
     every = (TWO_TURN_NOTE, FOE_NOTE, GAIN_NOTE, PLAYER_GAIN_NOTE)
     notes = [args.work / name for name in every if (args.work / name).is_file()]
     two_turn, foe, gain, player = ((args.work / name) in notes for name in every)

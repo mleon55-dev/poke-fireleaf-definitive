@@ -50,6 +50,17 @@
 --   trace     A level 10 Porygon leads the player's party and traces the level
 --             50 Meowth, then Splashes.
 --
+-- "*-trace-switch" and "*-trace-replace" cases: the same Porygon does not lead
+-- and comes in once play has started. The game runs the switch and Trace.
+--   switch   An Electrode leads. Meowth's Shadow Punch hits it, so on the next
+--            turn the trainer AI switches to Porygon, which Ghost moves cannot
+--            touch and whose Brick Break beats Meowth. Random is fixed for that
+--            one AI roll. The theft lands on Porygon in the same turn. The lead
+--            has to be faster than Meowth: a battler's own action clears the
+--            record of the move that hit it, which the AI reads.
+--   replace  Meowth knocks out a Rattata lead with Body Slam, the trainer sends
+--            Porygon out, and the theft comes on the next turn.
+--
 -- Records, one per line:
 --   msg|text                          each new battle message
 --   state|tag|hp,item,ability,species (x4)
@@ -62,6 +73,10 @@
 --                                     state|hit and foepp|hit
 --                                     (roleplay and trace cases too, without
 --                                     foepp)
+--   switchin|how|battler|outSpecies|outHp|inSpecies|inAbility
+--                                     each foe switch or replacement, as the
+--                                     newcomer's switch-in effects start;
+--                                     *-trace-switch and *-trace-replace only
 --   copy|route|holder|donor|holderAbility|donorAbility|holderItem
 --                                     as Role Play or Trace is about to copy;
 --                                     a Trace case also has state|entry
@@ -91,6 +106,7 @@ local SKILL_SWAP, GRUDGE = 285, 288
 local ROLE_PLAY, PORYGON = 272, 137
 local STENCH, STICKY_HOLD, PICKUP, TRACE = 1, 60, 53, 36
 local STATUS3_TRACE, ABILITYEFFECT_TRACE = 1 << 20, 11
+local ELECTRODE, BRICK_BREAK, SHADOW_PUNCH = 101, 280, 325
 local MON_DATA_PP1 = 17
 local NUGGET, PEARL = 110, 106
 local FLAG_SYS_POKEMON_GET = 0x828
@@ -194,6 +210,18 @@ for name, move in pairs({["thief"] = THIEF, ["covet"] = COVET}) do
             holderHp = 1, holderMoves = {SPLASH, ROLE_PLAY}, holderSlotUsed = 1}
         SCENARIOS["enemy-" .. name .. "-ko-trace" .. suffix] = case {move = move, enemy = true,
             gain = "trace", ability = STENCH, meowthAbility = donor or nil, holderSpecies = PORYGON}
+    end
+end
+-- Cases where the Trace holder comes in after play has started. "third" is the
+-- move Meowth opens with, against "lead".
+for name, move in pairs({["thief"] = THIEF, ["covet"] = COVET}) do
+    for suffix, donor in pairs({[""] = STICKY_HOLD, ["-plain"] = false}) do
+        for route, open in pairs({switch = {{ELECTRODE, 40, 0, SPLASH}, SHADOW_PUNCH},
+                                  replace = {{RATTATA, 5, 0, SPLASH}, BODY_SLAM}}) do
+            SCENARIOS[name .. "-ko-trace-" .. route .. suffix] = case {move = move, gain = "trace",
+                route = route, ability = STENCH, meowthAbility = donor or nil, holderSpecies = PORYGON,
+                foeMove = BRICK_BREAK, lead = open[1], setup = 2, third = open[2], finisher = 2}
+        end
     end
 end
 local linked = CFG.scenario:sub(1, 5) == "link-"
@@ -310,6 +338,7 @@ end
 -- Checkpoints taken a little after a message appears.
 local pending = {}
 local battleStarted, lastMessage, seen = false, "", {}
+local armed, savedOpponent, guardSeen, hitSeen, copySeen = false, nil, false, false, false
 local function watch()
     if battleStarted and isCb2("BattleMainCB2") then
         local text = message()
@@ -318,7 +347,8 @@ local function watch()
             log("msg", text)
             for tag, pattern in pairs({sticky = "STICKY HOLD made", stole = "stole", fainted = "fainted",
                                        exp = "EXP%. Point", trainer = "for winning"}) do
-                if text:find(pattern) and not seen[tag] then
+                -- A lead that faints first must not stand in for the holder.
+                if text:find(pattern) and not seen[tag] and not (scenario.route and not hitSeen) then
                     seen[tag] = true
                     -- The defeated trainer is still on screen for the prize money.
                     pending[#pending + 1] = {tag = tag, frames = tag == "trainer" and 40 or 100}
@@ -344,8 +374,6 @@ end
 -- Breakpoints
 ---------------------------------------------------------------------------
 local function within(address, range) return address >= range[1] and address < range[2] end
-local armed, savedOpponent, guardSeen, hitSeen, copySeen = false, nil, false, false, false
-
 local function force(value)
     emu:write32(S.gRngValue, (((value << 16) - 24691) * CFG.inverse) & 0xFFFFFFFF)
 end
@@ -358,6 +386,10 @@ local function setBreakpoints()
         if within(caller, CFG.sites.Cmd_adjustnormaldamage) then force(0) end -- full damage
         if within(caller, CFG.sites.Cmd_accuracycheck) then force(0) end -- hit
         if not (scenario.foeDouble or scenario.gain) then return end
+        -- The AI's one-in-two roll to switch out of a move its bench is immune to.
+        if scenario.route == "switch" and within(caller, CFG.sites.FindMonWithFlagsAndSuperEffective) then
+            force(0)
+        end
         -- The foe's AI: target Random() & 2, then its choice among best moves.
         if scenario.foeDouble then
             if within(caller, CFG.sites.BattleAI_SetupAIData) then force(HOLDER) end
@@ -393,7 +425,35 @@ local function setBreakpoints()
             if emu:read32(S.gStatuses3 + 4 * holderSlot) & STATUS3_TRACE == 0 then return end
             logCopy(holderSlot, 1 - holderSlot) -- the only opposing battler
             logState("entry")
+            if scenario.route then -- the holder's picture exists only now
+                holderSprite = {id = emu:read8(S.gBattlerSpriteIds + holderSlot),
+                                species = emu:read16(mon(holderSlot, 0))}
+                logSprites("entry")
+                shot("entry")
+            end
         end, S.AbilityBattleEffects)
+    end
+
+    -- A foe's switch or replacement: who left, read before the new data is
+    -- copied in, and who arrived, read as the switch-in effects start.
+    if scenario.route then
+        local leaving
+        emu:setBreakpoint(function()
+            if battleStarted then leaving = {emu:read16(mon(holderSlot, 0)), hp(holderSlot)} end
+        end, S.Cmd_switchindataupdate)
+        emu:setBreakpoint(function()
+            if not leaving then return end
+            local at = emu:read32(S.gBattlescriptCurrInstr)
+            local how = "other"
+            if at >= S.BattleScript_DoSwitchOut and at < S.BattleScript_PursuitDmgOnSwitchOut then
+                how = "switch"
+            elseif at >= S.BattleScript_FaintedMonSendOutNew and at < S.BattleScript_FaintedMonEnd then
+                how = "replace"
+            end
+            log("switchin", how, holderSlot, leaving[1], leaving[2], emu:read16(mon(holderSlot, 0)),
+                emu:read8(mon(holderSlot, 0x20)))
+            leaving = nil
+        end, S.Cmd_switchineffects)
     end
 
     emu:setBreakpoint(function()
@@ -410,6 +470,8 @@ local function setBreakpoints()
     -- handled and replaced.
     emu:setBreakpoint(function()
         if not (armed and (hp(holderSlot) < scenario.startHp or seen.sticky)) then return end
+        -- startHp is the lead's; wait until the holder itself has been hit.
+        if scenario.route and not hitSeen then return end
         armed = false
         if savedOpponent then
             emu:write16(S.gTrainerBattleOpponent_A, savedOpponent)
@@ -532,6 +594,8 @@ local function foeParty()
     if scenario.double then
         return {holder, {RATTATA, 5, 0, SPLASH}, {RATTATA, 5, 0, SPLASH}}
     end
+    if scenario.route == "switch" then return {scenario.lead, holder} end
+    if scenario.route == "replace" then return {scenario.lead, holder, {RATTATA, 5, 0, SPLASH}} end
     local party = {holder, {RATTATA, 5, 0, SPLASH}}
     party[scenario.foes + 1] = nil
     return party
@@ -697,9 +761,11 @@ end
 
 local function play()
     assert(advance() == "menu", "no first menu")
-    holderSprite = {id = emu:read8(S.gBattlerSpriteIds + holderSlot),
-                    species = emu:read16(mon(holderSlot, 0))}
-    assert(holderSprite.species == holderSpecies, "holder is not in place")
+    if not scenario.route then
+        holderSprite = {id = emu:read8(S.gBattlerSpriteIds + holderSlot),
+                        species = emu:read16(mon(holderSlot, 0))}
+        assert(holderSprite.species == holderSpecies, "holder is not in place")
+    end
     checkpoint("before")
     if scenario.foeDouble then logPP("before", FOE, "foepp") end
     scenario.startHp = hp(holderSlot)
