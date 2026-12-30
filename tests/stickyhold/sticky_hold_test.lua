@@ -41,6 +41,15 @@
 --             the game runs Trace as it does for any lead.
 --   -plain    Meowth keeps Pickup, which is then what the holder gains.
 --
+-- "enemy-*-roleplay" and "enemy-*-trace" cases are the same copies on the
+-- enemy-* fixture: the player's holder has the Nugget and the foe's Meowth, given
+-- Sticky Hold, is both the donor and the thief. Meowth's theft move is in its
+-- first slot only, so the AI has no other choice.
+--   roleplay  A level 50 Grimer on Stench with 1 HP uses Role Play from the menu
+--             against a level 5 Meowth, which moves after it in the same turn.
+--   trace     A level 10 Porygon leads the player's party and traces the level
+--             50 Meowth, then Splashes.
+--
 -- Records, one per line:
 --   msg|text                          each new battle message
 --   state|tag|hp,item,ability,species (x4)
@@ -62,6 +71,10 @@
 --   guard|flags|next|after|before     the Definitive script's link check: flags
 --                                     while it ran, where it went, flags after
 --   faintstep|flags                   the faint step after that check was reached
+--   flagset|flag                      a game flag the fixture sets before battle
+--   secretbase|opponent|now|flags     the opponent is flagged as a secret base as
+--                                     the theft's effect is about to be set
+--   restored|opponent                 put back once the move's script has ended
 --
 -- "link-<case>" runs <case> with BATTLE_TYPE_LINK set only while the link check
 -- itself runs. It tests that branch, not a link battle.
@@ -171,6 +184,16 @@ for name, move in pairs({["thief"] = THIEF, ["covet"] = COVET}) do
             meowthAbility = donor or nil, foeMove = ROLE_PLAY, setup = 1, third = BODY_SLAM, finisher = 2}
         SCENARIOS[name .. "-ko-trace" .. suffix] = case {move = move, gain = "trace", ability = STENCH,
             meowthAbility = donor or nil, holderSpecies = PORYGON}
+    end
+end
+-- The player's holder copies from the foe's Meowth, which then steals from it.
+for name, move in pairs({["thief"] = THIEF, ["covet"] = COVET}) do
+    for suffix, donor in pairs({[""] = STICKY_HOLD, ["-plain"] = false}) do
+        SCENARIOS["enemy-" .. name .. "-ko-roleplay" .. suffix] = case {move = move, enemy = true,
+            gain = "roleplay", ability = STENCH, meowthAbility = donor or nil, level = 50, foeLevel = 5,
+            holderHp = 1, holderMoves = {SPLASH, ROLE_PLAY}, holderSlotUsed = 1}
+        SCENARIOS["enemy-" .. name .. "-ko-trace" .. suffix] = case {move = move, enemy = true,
+            gain = "trace", ability = STENCH, meowthAbility = donor or nil, holderSpecies = PORYGON}
     end
 end
 local linked = CFG.scenario:sub(1, 5) == "link-"
@@ -340,7 +363,7 @@ local function setBreakpoints()
             if within(caller, CFG.sites.BattleAI_SetupAIData) then force(HOLDER) end
             if within(caller, CFG.sites.BattleAI_ChooseMoveOrAction) then force(1) end
         end
-        local attacker = scenario.foeDouble and FOE or 0
+        local attacker = scenario.foeDouble and FOE or 1 - holderSlot
         if armed and not hitSeen and within(caller, CFG.sites.Cmd_accuracycheck)
            and emu:read8(S.gBattlerAttacker) == attacker and emu:read16(S.gCurrentMove) == scenario.move then
             hitSeen = true
@@ -368,7 +391,7 @@ local function setBreakpoints()
         emu:setBreakpoint(function()
             if copySeen or not battleStarted or emu:readRegister("r0") & 0xFF ~= ABILITYEFFECT_TRACE then return end
             if emu:read32(S.gStatuses3 + 4 * holderSlot) & STATUS3_TRACE == 0 then return end
-            logCopy(holderSlot, 0) -- the only opposing battler
+            logCopy(holderSlot, 1 - holderSlot) -- the only opposing battler
             logState("entry")
         end, S.AbilityBattleEffects)
     end
@@ -378,6 +401,8 @@ local function setBreakpoints()
            and emu:read8(S.gBattleCommunication + 3) == MOVE_EFFECT_STEAL_ITEM then
             savedOpponent = emu:read16(S.gTrainerBattleOpponent_A)
             emu:write16(S.gTrainerBattleOpponent_A, SECRET_BASE)
+            log("secretbase", savedOpponent, emu:read16(S.gTrainerBattleOpponent_A),
+                emu:read32(S.gBattleTypeFlags))
         end
     end, S.SetMoveEffect)
 
@@ -389,6 +414,7 @@ local function setBreakpoints()
         if savedOpponent then
             emu:write16(S.gTrainerBattleOpponent_A, savedOpponent)
             savedOpponent = nil
+            log("restored", emu:read16(S.gTrainerBattleOpponent_A))
         end
         log("after", hp(0), hp(1), hp(2), hp(3))
         logState("after")
@@ -497,7 +523,9 @@ local function foeParty()
         return {{RATTATA, 5, 0, {SPLASH, scenario.move}}, {PIDGEY, 5, 0, SPLASH}}
     end
     if scenario.enemy then
-        return {{MEOWTH, 50, 0, scenario.move}, {RATTATA, 5, 0, SPLASH}}
+        -- A copy case gives Meowth the theft move alone.
+        local theft = scenario.gain and {scenario.move} or scenario.move
+        return {{MEOWTH, scenario.foeLevel or 50, 0, theft}, {RATTATA, 5, 0, SPLASH}}
     end
     local holder = {holderSpecies, scenario.level, scenario.item,
                     scenario.foeMove or (scenario.dbond and DESTINY_BOND or SPLASH)}
@@ -538,7 +566,8 @@ local function playerParty()
         return {{scenario.mate[1], 50, 0, scenario.mate[2]}, {GRIMER, scenario.level, scenario.item, scenario.holderMoves}}
     end
     if scenario.enemy then
-        return {{GRIMER, scenario.level, scenario.item, {SPLASH, 0}}, {SNORLAX, 40, 0, {SPLASH, BODY_SLAM}}}
+        return {{holderSpecies, scenario.level, scenario.item, scenario.holderMoves or {SPLASH, 0}},
+                {SNORLAX, 40, 0, {SPLASH, BODY_SLAM}}}
     end
     local meowth = {MEOWTH, 50, scenario.held, {scenario.move, SPLASH, scenario.third}}
     if scenario.double then return {meowth, {SNORLAX, 40, 0, {SPLASH, 0}}} end
@@ -555,6 +584,7 @@ local function startBattle()
     patchSpecies()
     emu:write32(S.gRngValue, SETUP_SEED) -- same personalities and IVs on every ROM
     call("FlagSet", FLAG_SYS_POKEMON_GET)
+    log("flagset", FLAG_SYS_POKEMON_GET)
     call("ZeroPlayerPartyMons")
     local party = playerParty()
     for _, member in ipairs(party) do call("ScriptGiveMon", member[1], member[2], member[3]) end
@@ -565,6 +595,7 @@ local function startBattle()
     end
     -- Current HP of the second party Pokemon, so any hit knocks the holder out.
     if scenario.foeDouble then emu:write16(S.gPlayerParty + 100 + 86, 1) end
+    if scenario.holderHp then emu:write16(S.gPlayerParty + 86, scenario.holderHp) end
     patchTrainer()
     emu:write32(S.gRngValue, BATTLE_SEED)
     battleStarted = true
@@ -694,7 +725,7 @@ local function play()
         chooseMove(HOLDER, scenario.holderMove)
         wait(30)
     else
-        turn(0, 1)
+        turn(scenario.holderSlotUsed or 0, 1)
     end
     local where = advance()
     if where == "menu" then checkpoint("next") end
