@@ -3840,6 +3840,12 @@ u8 *GetMapNameGeneric(u8 *dest, u16 mapsec)
 // Unclear why this function is used over GetMapNameGeneric
 u8 *GetMapNameGeneric_(u8 *dest, u16 mapsec)
 {
+#ifdef FIRELEAF_DEFINITIVE
+    // Only the summary screen calls this, to name a Pokemon's stored met
+    // location, so the player being in the Dept. Store must not rename it.
+    if (mapsec == MAPSEC_CELADON_CITY)
+        return StringCopy(dest, sMapNames[mapsec - KANTO_MAPSEC_START]);
+#endif
     return GetMapNameGeneric(dest, mapsec);
 }
 
