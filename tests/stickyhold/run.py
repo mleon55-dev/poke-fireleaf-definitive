@@ -24,14 +24,20 @@ Meowth's moves and PP, both battlers' Abilities and items before and after the
 first turn, and the saved PP at the end. "-nogrudge" and "-noswap" are their
 controls.
 
+The "foe-*" cases are one turn of a double battle in which a foe steals from the
+player's holder. They record the foe's target, move and move slot and its PP
+before and after, and the holder's Grudge flag or the Skill Swap, with the same
+kind of controls. They have no link-* form.
+
 To run the build from before the fix, keep its .gba and .elf in a folder; the
 default is build/stickyhold-test/prefix/. It must behave as stock does.
 
 --work chooses where stub, runs/ and prefix/ live, so a new run can leave older
 logs alone. --replay judges the logs already under <work>/runs/ without
-building or starting anything. An archive that has any two-turn case, or the
-note left when one is run, needs all of them; an older archive is judged on the
-single-turn cases it was made with. It also requires the pre-fix logs to fail the
+building or starting anything. An archive that has any two-turn or foe-* case,
+or the note left when one is run, needs all of that group, and one with foe-*
+cases needs the two-turn ones too; an older archive is judged on the cases it
+was made with. It also requires the pre-fix logs to fail the
 fixed expectations in the affected cases, and each in-memory edit of a fixed log
 to be rejected for its own reason.
 """
@@ -49,16 +55,17 @@ REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE.parent / "roamer"))
 from run import autorun_entry, build_stub, tool  # noqa: E402
 
-SITES = ["Cmd_critcalc", "Cmd_adjustnormaldamage", "Cmd_accuracycheck"]
+SITES = ["Cmd_critcalc", "Cmd_adjustnormaldamage", "Cmd_accuracycheck",
+         "BattleAI_SetupAIData", "BattleAI_ChooseMoveOrAction"]
 SYMBOLS = SITES + """CB2_Overworld BattleMainCB2 CB2_UpdatePartyMenu gMain gPlayerParty gBattleMons
 gBattlerControllerFuncs HandleInputChooseMove HandleInputChooseTarget gDisplayedStringBattle gRngValue
 gMultiUsePlayerCursor gTrainers gTrainerBattleOpponent_A HandleFaintedMonActions SetMoveEffect
 gBattleCommunication gSprites gMultiuseSpriteTemplate gBattlerSpriteIds gBattleOutcome gBattleResults
 gSpeciesInfo gSaveBlock2Ptr Cmd_openpartyscreen Random ZeroPlayerPartyMons ScriptGiveMon SetMonMoveSlot FlagSet
-gStatuses3
+gStatuses3 gBattlerAttacker gBattlerTarget gCurrentMove gCurrMovePos
 StartTrainerBattle GetMonData3 Cmd_jumpifword Cmd_tryfaintmon gBattleTypeFlags gBattlescriptCurrInstr
 BattleScript_StickyHoldActivates BattleScript_MoveEnd""".split()
-BATTLE_TYPE_LINK = 1 << 1
+BATTLE_TYPE_DOUBLE, BATTLE_TYPE_LINK, BATTLE_TYPE_TRAINER = 1 << 0, 1 << 1, 1 << 3
 INVERSE = pow(1103515245, -1, 1 << 32)  # undoes ISO_RANDOMIZE1's multiplier
 
 SURVIVE = {"thief-survive", "covet-survive", "thief-survive-plain", "trick-sticky", "knockoff-sticky"}
@@ -71,11 +78,17 @@ CASES = ["thief-ko", "covet-ko", "thief-survive", "covet-survive", "thief-ko-pla
 TWO_TURN_CASES = [f"{move}-ko-{what}" for move in ("thief", "covet")
                   for what in ("grudge", "nogrudge", "swap", "noswap")]
 TWO_TURN_NOTE = "two-turn-cases.txt"
+# Double battles: a foe steals from the player's holder.
+FOE_CASES = [f"foe-{move}-ko-{what}" for move in ("thief", "covet")
+             for what in ("grudge", "nogrudge", "swap", "noswap")]
+FOE_NOTE = "foe-doubles-cases.txt"
 NUGGET, PEARL, STICKY_HOLD = 110, 106, 60
 STENCH, PICKUP, STATUS3_GRUDGE = 1, 53, 1 << 14
 SPLASH, BODY_SLAM, SKILL_SWAP = 150, 34, 285
 MOVE_IDS = {"thief": 168, "covet": 343}
 MAX_PP = {168: 10, 343: 40, SPLASH: 40, BODY_SLAM: 15, SKILL_SWAP: 10}
+RATTATA, PIDGEY, MEOWTH, GRIMER, SNORLAX = 19, 16, 52, 88, 143
+FOE, HOLDER = 1, 2  # battlers in the foe-* cases
 REV0_CASES = ["thief-ko", "covet-ko", "enemy-thief-ko", "thief-ko-plain"]  # archived for retail 1.0
 END_KEYS = {f"party{slot}_{field}" for slot in (0, 1) for field in ("item", "exp", "friendship", "hp")} | {
     "outcome", "playerFaints", "foeFaints"}
@@ -132,7 +145,8 @@ def parse(log):
 
 
 def parse_text(text):
-    result = {"msgs": [], "state": {}, "sprites": {}, "pp": {}, "end": {}, "guard": [], "faintstep": []}
+    result = {"msgs": [], "state": {}, "sprites": {}, "pp": {}, "foepp": {}, "end": {}, "guard": [],
+              "faintstep": []}
     for line in text.splitlines():
         kind, *fields = line.split("|")
         if kind == "msg":
@@ -142,8 +156,10 @@ def parse_text(text):
         elif kind == "sprites":
             drawn = [tuple(int(v) for v in s.split(":")) for s in fields[2].split()]
             result["sprites"][fields[0]] = (int(fields[1]), drawn, [int(v) for v in fields[3].split(",")])
-        elif kind == "pp":
-            result["pp"][fields[0]] = [tuple(int(v) for v in f.split(",")) for f in fields[1:]]
+        elif kind in ("pp", "foepp"):
+            result[kind][fields[0]] = [tuple(int(v) for v in f.split(",")) for f in fields[1:]]
+        elif kind == "hit":
+            result[kind] = [int(v) for v in fields]
         elif kind == "after":
             result["after"] = [int(v) for v in fields]
         elif kind in ("guard", "faintstep"):
@@ -256,7 +272,125 @@ def judge_two_turn(kind, name, seen):
     return problems
 
 
+def missing_foe_records(kind, name, seen):
+    """The same for a foe-* case."""
+    lost_faint = affected(name) and kind != "fixed"
+    tags = ["before", "sticky" if sticky_case(name) else "stole", "exp", "next"]
+    if not lost_faint:
+        tags.append("fainted")
+    missing = [f"state|{tag}" for tag in tags + ["hit", "after"] if tag not in seen["state"]]
+    missing += [f"sprites|{tag}" for tag in tags + ["trainer"] if tag not in seen["sprites"]]
+    missing += [f"foepp|{tag}" for tag in ("before", "hit", "after") if tag not in seen["foepp"]]
+    missing += [record for record in ("hit", "started", "after", "done") if record not in seen]
+    missing += [f"end|{key}" for key in sorted(end_keys(name) - set(seen["end"]))]
+    return missing
+
+
+def judge_foe(kind, name, seen):
+    """A double battle in which the foe on battler 1 knocks out the player's
+    Grimer on battler 2 with Thief or Covet."""
+    if "error" in seen:
+        return [f"the script stopped: {seen['error']}"], ""
+    missing = missing_foe_records(kind, name, seen)
+    if missing:
+        return [f"missing records: {', '.join(missing)}"], ""
+    fixed = kind == "fixed"
+    move_name, what = name.split("-")[1], name.split("-")[-1]
+    move = MOVE_IDS[move_name]
+    grudge, nogrudge, swap, noswap = (what == w for w in ("grudge", "nogrudge", "swap", "noswap"))
+    sticky, lost_faint = sticky_case(name), affected(name) and not fixed
+    drained = grudge and fixed
+    problems = []
+
+    def require(what, got, wanted):
+        if got != wanted:
+            problems.append(f"{what} {got}, wanted {wanted}")
+
+    states, pp = seen["state"], seen["foepp"]
+    before, at_hit, after = states["before"], states["hit"], states["after"]
+
+    # Who hit whom, with what, from which slot, and in what kind of battle.
+    attacker, target, used, slot, statuses, flags = seen["hit"]
+    require("hit (attacker, target, move, slot)", (attacker, target, used, slot), (FOE, HOLDER, move, 1))
+    require("battle flags at the hit (double, link, trainer)",
+            tuple(bool(flags & bit) for bit in (BATTLE_TYPE_DOUBLE, BATTLE_TYPE_LINK, BATTLE_TYPE_TRAINER)),
+            (True, False, True))
+    require("Grudge at the hit", bool(statuses & STATUS3_GRUDGE), grudge)
+    mate = SNORLAX if grudge or nogrudge else MEOWTH
+    require("species by battler", [row[3] for row in at_hit], [mate, RATTATA, GRIMER, PIDGEY])
+
+    # The foe's PP, slot by slot. Only the slot that scored the knockout moves.
+    start = [(SPLASH, MAX_PP[SPLASH]), (move, MAX_PP[move]), (0, 0), (0, 0)]
+    spent = list(start)
+    spent[1] = (move, 0 if drained else MAX_PP[move] - 1)
+    for tag, wanted in (("before", start), ("hit", start), ("after", spent)):
+        require(f"foe moves and PP, {tag}", pp[tag], wanted)
+
+    # (Ability, item) of the holder, and of the teammate where the case sets it.
+    held = (STENCH, NUGGET) if swap or noswap else (STICKY_HOLD, NUGGET)
+    hit_held = (STICKY_HOLD, NUGGET) if swap else held
+    require("holder (Ability, item) before", (before[HOLDER][2], before[HOLDER][1]), held)
+    require("holder (Ability, item) at the hit", (at_hit[HOLDER][2], at_hit[HOLDER][1]), hit_held)
+    if swap or noswap:
+        require("teammate (Ability, item) before", (before[0][2], before[0][1]), (STICKY_HOLD, 0))
+        require("teammate (Ability, item) at the hit", (at_hit[0][2], at_hit[0][1]),
+                (STENCH, 0) if swap else (STICKY_HOLD, 0))
+    require("holder Ability after the move", after[HOLDER][2], hit_held[0])
+    require("foe's item at the hit", at_hit[FOE][1], 0)
+    items = (after[FOE][1], after[HOLDER][1])
+    require("items (thief, holder)", items, (NUGGET, 0) if noswap else (0, NUGGET))
+
+    # The knockout itself: only the holder loses HP.
+    require("holder HP before and at the hit", (before[HOLDER][0], at_hit[HOLDER][0]), (1, 1))
+    require("holder HP after the move", after[HOLDER][0], 0)
+    others = [before[b][0] for b in (0, FOE, 3)]
+    require("other battlers' HP after the move", [after[b][0] for b in (0, FOE, 3)], others)
+
+    require("Sticky Hold messages", count(seen, "STICKY HOLD made"), int(sticky))
+    require("theft messages", count(seen, "stole"), int(noswap))
+    require("Skill Swap messages", count(seen, "swapped abilities"), int(swap))
+    require("Grudge set up", count(seen, "bear a GRUDGE"), int(grudge))
+    text = f"Foe RATTATA's {move_name.upper()} lost all its PP due to the GRUDGE!"
+    require(f"'{text}' printed", sum(m == text for m in seen["msgs"]), int(drained))
+    require("Grudge messages of any kind", count(seen, "due to the GRUDGE"), int(drained))
+    fainted = sum(m.strip() == "GRIMER fainted!" for m in seen["msgs"])
+    require("holder faint messages", fainted, int(not lost_faint))
+
+    end = seen["end"]
+    require("battle outcome", end["outcome"], 1)
+    require("faint counts (player, foe)", (end["playerFaints"], end["foeFaints"]), (int(not lost_faint), 2))
+    require("friendship (teammate, holder)", (end["party0_friendship"], end["party1_friendship"]),
+            (70, 70 if lost_faint else 69))
+    require("saved HP of the holder", end["party1_hp"], 0)
+    require("saved HP of the teammate", end["party0_hp"], before[0][0])
+    require("saved items (teammate, holder)", (end["party0_item"], end["party1_item"]),
+            (0, 0 if noswap else NUGGET))
+
+    # The holder's picture. No party screen rebuilds the battle screen here.
+    detail = []
+    for tag in ("exp", "next", "trainer"):
+        if tag not in seen["sprites"]:
+            continue
+        still = seen["sprites"][tag][0]
+        detail.append(f"{tag}:holder_drawn={still}")
+        if bool(still) != lost_faint:
+            problems.append(f"holder picture {'still drawn' if still else 'gone'} at {tag}")
+    _, drawn, owned = seen["sprites"]["next"]
+    strays = [s for s in drawn if s[0] != owned[s[1]] or states["next"][s[1]][0] == 0]
+    detail.append(f"strays={len(strays)}")
+    if [s[1] for s in strays] != ([HOLDER] if lost_faint else []):
+        problems.append(f"pictures on screen that no living battler owns: {strays}, owned {owned}")
+
+    detail.insert(0, f"hit={attacker}>{target} slot={slot} items={items} "
+                     f"ability={before[HOLDER][2]}>{at_hit[HOLDER][2]} "
+                     f"pp={pp['hit'][1][1]}>{pp['after'][1][1]} "
+                     f"sticky={count(seen, 'STICKY HOLD made')} fainted={fainted}")
+    return problems, " ".join(detail)
+
+
 def judge(kind, name, seen):
+    if name in FOE_CASES:
+        return judge_foe(kind, name, seen)
     fixed = kind == "fixed"
     holder = 0 if name.startswith("enemy") else 1
     thief = 1 - holder
@@ -348,6 +482,8 @@ def judge(kind, name, seen):
 
 def knockout_changes(name):
     """How the end values of a fixed affected case must differ from stock."""
+    if name in FOE_CASES:
+        return {"playerFaints": 1, "party1_friendship": -1}
     if "dbond" in name:
         # Meowth faints too, so Pidgey takes the second knockout and its Exp.
         return {"foeFaints": 1, "playerFaints": 1, "party0_hp": -FULL_HP, "party0_friendship": -1,
@@ -358,6 +494,12 @@ def knockout_changes(name):
         # The move keeps one PP short of full in retail and has none here.
         return {"foeFaints": 1, "party0_pp1": 1 - MAX_PP[MOVE_IDS[name.split("-")[0]]]}
     return {"foeFaints": 1}
+
+
+def sentences(seen):
+    """Battle messages alone. The move menu writes its names, PP and type into the
+    same buffer, and which of those a frame catches varies with the build."""
+    return [m for m in seen["msgs"] if m.rstrip().endswith(("!", "?", "."))]
 
 
 def compare(kind, name, seen, stock):
@@ -379,8 +521,16 @@ def compare(kind, name, seen, stock):
     if differs:
         problems.append("end values against stock: "
                         + ", ".join(f"{k} {seen['end'].get(k)}, wanted {end.get(k)}" for k in differs))
-    if not changed and seen["msgs"] != stock["msgs"]:
+    said = sentences if name in FOE_CASES else lambda log: log["msgs"]
+    if not changed and said(seen) != said(stock):
         problems.append("messages differ from stock")
+    if name in FOE_CASES:
+        # The same foe hit the same holder from the same slot in both games.
+        if seen.get("hit") != stock.get("hit"):
+            problems.append(f"hit {seen.get('hit')}, wanted {stock.get('hit')} from stock")
+        for tag in ("before", "hit"):
+            if seen["foepp"].get(tag) != stock["foepp"].get(tag):
+                problems.append(f"foe PP at {tag} differs from stock")
     return problems
 
 
@@ -510,6 +660,60 @@ TWO_TURN_MUTATIONS = [
 ]
 
 
+# The same for the foe-* cases. In a state record field 2 is battler 0, 3 the
+# foe and 4 the holder; in a foepp record field 3 is the theft move; a hit record
+# is hit|attacker|target|move|slot|statuses|flags.
+FOE_MUTATIONS = [
+    ("remove the hit record", "foe-thief-ko-grudge", drop("hit|"), "missing records: hit"),
+    ("remove state at the hit", "foe-covet-ko-swap", drop("state|hit|"), "missing records: state|hit"),
+    ("remove foe PP at the hit", "foe-thief-ko-nogrudge", drop("foepp|hit|"), "missing records: foepp|hit"),
+    ("remove foe PP after", "foe-covet-ko-grudge", drop("foepp|after|"), "missing records: foepp|after"),
+    ("remove holder's saved item", "foe-thief-ko-noswap", drop("end|party1_item="),
+     "missing records: end|party1_item"),
+    ("remove knockout count", "foe-covet-ko-nogrudge", drop("end|playerFaints="),
+     "missing records: end|playerFaints"),
+    ("remove next-turn picture", "foe-thief-ko-swap", drop("sprites|next|"), "missing records: sprites|next"),
+    ("teammate hit instead", "foe-thief-ko-grudge", number("hit|", 2, 0, 2, 0), "hit (attacker, target"),
+    ("other move slot", "foe-covet-ko-grudge", number("hit|", 4, 0, 1, 0), "hit (attacker, target"),
+    ("Grudge off at the hit", "foe-thief-ko-grudge", number("hit|", 5, 0, 16384, 0), "Grudge at the hit"),
+    ("Thief not drained", "foe-thief-ko-grudge", number("foepp|after|", 3, 1, 0, 9), "foe moves and PP, after"),
+    ("Covet not drained", "foe-covet-ko-grudge", number("foepp|after|", 3, 1, 0, 39), "foe moves and PP, after"),
+    ("drain without Grudge", "foe-thief-ko-nogrudge", number("foepp|after|", 3, 1, 9, 0),
+     "foe moves and PP, after"),
+    ("other slot drained", "foe-covet-ko-grudge", number("foepp|after|", 2, 1, 40, 0),
+     "foe moves and PP, after"),
+    ("remove drain message", "foe-thief-ko-grudge", drop("msg|Foe RATTATA's THIEF lost all"),
+     "printed 0, wanted 1"),
+    ("Sticky Hold from the start", "foe-thief-ko-swap", number("state|before|", 4, 2, 1, 60),
+     "holder (Ability, item) before"),
+    ("Ability not gained", "foe-covet-ko-swap", number("state|hit|", 4, 2, 60, 1),
+     "holder (Ability, item) at the hit"),
+    ("control gains the Ability", "foe-thief-ko-noswap", number("state|hit|", 4, 2, 1, 60),
+     "holder (Ability, item) at the hit"),
+    ("holder without item", "foe-thief-ko-swap", number("state|hit|", 4, 1, 110, 0),
+     "holder (Ability, item) at the hit"),
+    ("item stolen through Sticky Hold", "foe-covet-ko-swap", number("state|after|", 3, 1, 0, 110),
+     "items (thief, holder)"),
+    ("control steals nothing", "foe-covet-ko-noswap", number("state|after|", 3, 1, 110, 0),
+     "items (thief, holder)"),
+    ("holder survives", "foe-thief-ko-nogrudge", number("state|after|", 4, 0, 0, 1), "holder HP after the move"),
+    ("remove Skill Swap message", "foe-thief-ko-swap", drop("msg|MEOWTH swapped abilities"),
+     "Skill Swap messages 0, wanted 1"),
+    ("remove holder faint message", "foe-covet-ko-swap", drop("msg|GRIMER fainted"),
+     "holder faint messages 0, wanted 1"),
+    ("retail player faint count", "foe-thief-ko-grudge",
+     change("end|playerFaints=1", "end|playerFaints=0"), "faint counts (player, foe) (0, 2), wanted (1, 2)"),
+    ("retail holder friendship", "foe-covet-ko-grudge",
+     change("end|party1_friendship=69", "end|party1_friendship=70"), "friendship (teammate, holder)"),
+    ("picture left on screen", "foe-thief-ko-swap", number("sprites|next|", 2, 0, 0, 1),
+     "holder picture still drawn at next"),
+    ("remove trainer-screen picture", "foe-thief-ko-grudge", drop("sprites|trainer|"),
+     "missing records: sprites|trainer"),
+]
+# Keep the names apart from the two-turn ones, which skip messages go by.
+FOE_MUTATIONS = [(f"foe: {what}", *rest) for what, *rest in FOE_MUTATIONS]
+
+
 def replay(work):
     """Judge the archived logs. Reads only; no ROM, ELF or emulator is used.
 
@@ -524,14 +728,20 @@ def replay(work):
             total.update(log.parent.name.encode() + log.read_bytes())
         return total.hexdigest()
 
-    two_turn = (work / TWO_TURN_NOTE).is_file() or any(
-        (runs / f"{label}-{game}{suffix}-{name}" / "run.log").is_file()
-        for label, suffix in (("stock", "_rev1"), ("prefix", ""), ("fixed", ""))
-        for game in ("firered", "leafgreen") for name in TWO_TURN_CASES)
-    local = CASES + (TWO_TURN_CASES if two_turn else [])
-    mutations = MUTATIONS + (TWO_TURN_MUTATIONS if two_turn else [])
+    def archived(note, names):
+        return (work / note).is_file() or any(
+            (runs / f"{label}-{game}{suffix}-{name}" / "run.log").is_file()
+            for label, suffix in (("stock", "_rev1"), ("prefix", ""), ("fixed", ""))
+            for game in ("firered", "leafgreen") for name in names)
+
+    foe = archived(FOE_NOTE, FOE_CASES)
+    two_turn = foe or archived(TWO_TURN_NOTE, TWO_TURN_CASES)
+    local = CASES + (TWO_TURN_CASES if two_turn else []) + (FOE_CASES if foe else [])
+    mutations = MUTATIONS + (TWO_TURN_MUTATIONS if two_turn else []) + (FOE_MUTATIONS if foe else [])
     if not two_turn:
         print(f"older archive: the {len(TWO_TURN_CASES)} two-turn cases are not judged")
+    if not foe:
+        print(f"older archive: the {len(FOE_CASES)} foe-* cases are not judged")
     before, failures, replayed = digest(), [], 0
     cases_passed = cases_total = negative_failed = negative_total = caught_total = 0
     for game in ("firered", "leafgreen"):
@@ -688,8 +898,8 @@ def main():
     parser.add_argument("--revision", choices=("0", "1"), default="1", help="stock revision to compare with")
     parser.add_argument("--builds", nargs="+", default=["stock", "prefix", "fixed"],
                         choices=["stock", "prefix", "fixed"])
-    parser.add_argument("--scenarios", nargs="+", default=CASES + TWO_TURN_CASES,
-                        choices=CASES + TWO_TURN_CASES + LINK_CASES, help="default: the 28 local cases")
+    parser.add_argument("--scenarios", nargs="+", default=CASES + TWO_TURN_CASES + FOE_CASES,
+                        choices=CASES + TWO_TURN_CASES + FOE_CASES + LINK_CASES, help="default: the 36 local cases")
     parser.add_argument("--link-guard", action="store_true", help="also run the link-* branch cases")
     parser.add_argument("--timeout", type=int, default=300, help="seconds per mGBA run")
     parser.add_argument("--replay", action="store_true",
@@ -712,6 +922,8 @@ def main():
     work.mkdir(parents=True, exist_ok=True)
     if set(args.scenarios) & set(TWO_TURN_CASES):
         (work / TWO_TURN_NOTE).write_text("This archive has two-turn cases; --replay needs all of them.\n")
+    if set(args.scenarios) & set(FOE_CASES):
+        (work / FOE_NOTE).write_text("This archive has foe-* cases; --replay needs all of them.\n")
     stub = build_stub(args, work)
     tables = {label: symbols(args, rom) for label, rom in roms.items()}
     failed = {label: 0 for label in roms}

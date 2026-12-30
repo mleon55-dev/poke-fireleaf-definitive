@@ -21,11 +21,26 @@
 -- secret base battles, so the opponent is flagged as a secret base for the
 -- length of SetMoveEffect. This is not a link battle.
 --
+-- "foe-*" cases are one turn of a double battle (Twins), with the foe flagged
+-- the same way. The player's Grimer is on the right (battler 2) with a Nugget
+-- and 1 HP; its teammate is on the left. Both act before the level 5 Rattata,
+-- which knows Splash and the theft move. Random is fixed where the foe's AI
+-- picks its target and move, so the game's own code picks Grimer and slot 1.
+--   grudge / nogrudge  Grimer uses Grudge or Splash; the teammate Splashes.
+--   swap / noswap      Grimer starts on Stench. The teammate, a Meowth given
+--                      Sticky Hold, uses Skill Swap on it or Splashes.
+-- The player has no reserve. The teammate then finishes the battle.
+--
 -- Records, one per line:
 --   msg|text                          each new battle message
 --   state|tag|hp,item,ability,species (x4)
 --   sprites|tag|holderStillDrawn|id:battler:species:x:y ...|owned ids
 --   pp|tag|move,pp (x4)               Meowth's moves; two-turn cases only
+--   foepp|tag|move,pp (x4)            the attacking foe's moves; foe-* only
+--   hit|attacker|target|move|slot|targetStatuses3|battleFlags
+--                                     at the theft move's accuracy check, before
+--                                     its PP is spent; foe-* only, with
+--                                     state|hit and foepp|hit
 --   grudge|holderStatuses3            before the move under test; Grudge cases
 --   after|hp0|hp1|hp2|hp3             as the move under test finishes
 --   end|key=value                     read back after the battle
@@ -43,6 +58,7 @@ local S = CFG.sym
 local MEOWTH, PIDGEY, RATTATA, GRIMER, SNORLAX = 52, 16, 19, 88, 143
 local SPLASH, THIEF, DESTINY_BOND, TRICK, KNOCK_OFF, COVET = 150, 168, 194, 271, 282, 343
 local BODY_SLAM = 34
+local FOE, HOLDER = 1, 2 -- battlers in the foe-* cases
 local SKILL_SWAP, GRUDGE = 285, 288
 local STENCH, STICKY_HOLD, PICKUP = 1, 60, 53
 local MON_DATA_PP1 = 17
@@ -106,9 +122,34 @@ for name, move in pairs({["thief"] = THIEF, ["covet"] = COVET}) do
     SCENARIOS[name .. "-ko-swap"] = with(swap, {setup = 2})
     SCENARIOS[name .. "-ko-noswap"] = with(swap, {setup = 1})
 end
+-- Double battles where a foe steals from the player's holder. "mate" is the
+-- teammate, "mateSlot"/"mateTarget" its move and "holderMove" the holder's.
+for name, move in pairs({["thief"] = THIEF, ["covet"] = COVET}) do
+    local function foe(extra)
+        local t = {move = move, foeDouble = true, double = true, level = 50}
+        for k, v in pairs(extra) do t[k] = v end
+        return case(t)
+    end
+    -- The move menu cannot reach past an empty slot, so there are no gaps.
+    local snorlax = {SNORLAX, {SPLASH, BODY_SLAM}}
+    local meowth = {MEOWTH, {SPLASH, SKILL_SWAP, BODY_SLAM}}
+    local holderMoves = {SPLASH, GRUDGE}
+    SCENARIOS["foe-" .. name .. "-ko-grudge"] = foe {mate = snorlax, mateSlot = 0, finisher = 1,
+                                                     holderMoves = holderMoves, holderMove = 1}
+    SCENARIOS["foe-" .. name .. "-ko-nogrudge"] = foe {mate = snorlax, mateSlot = 0, finisher = 1,
+                                                       holderMoves = holderMoves, holderMove = 0}
+    local swapping = {mate = meowth, finisher = 2, holderMoves = {SPLASH}, holderMove = 0, ability = STENCH,
+                      meowthAbility = STICKY_HOLD}
+    local function with(extra)
+        for k, v in pairs(swapping) do extra[k] = v end
+        return foe(extra)
+    end
+    SCENARIOS["foe-" .. name .. "-ko-swap"] = with {mateSlot = 1, mateTarget = HOLDER}
+    SCENARIOS["foe-" .. name .. "-ko-noswap"] = with {mateSlot = 0}
+end
 local linked = CFG.scenario:sub(1, 5) == "link-"
 local scenario = assert(SCENARIOS[linked and CFG.scenario:sub(6) or CFG.scenario], "unknown scenario")
-local holderSlot = scenario.enemy and 0 or 1
+local holderSlot = scenario.foeDouble and HOLDER or scenario.enemy and 0 or 1
 
 local out = assert(io.open(CFG.log, "w"))
 local function log(...)
@@ -169,13 +210,13 @@ local function logState(tag)
     log("state", tag, table.unpack(fields))
 end
 
-local function logPP(tag)
+local function logPP(tag, battler, kind)
     local fields = {}
     for slot = 0, 3 do
-        fields[#fields + 1] = string.format("%d,%d", emu:read16(mon(0, 0x0C + 2 * slot)),
-                                            emu:read8(mon(0, 0x24 + slot)))
+        fields[#fields + 1] = string.format("%d,%d", emu:read16(mon(battler or 0, 0x0C + 2 * slot)),
+                                            emu:read8(mon(battler or 0, 0x24 + slot)))
     end
-    log("pp", tag, table.unpack(fields))
+    log(kind or "pp", tag, table.unpack(fields))
 end
 
 -- Battle Pokemon sprites that are on screen: the ones built from the shared
@@ -253,7 +294,7 @@ end
 -- Breakpoints
 ---------------------------------------------------------------------------
 local function within(address, range) return address >= range[1] and address < range[2] end
-local armed, savedOpponent, guardSeen = false, nil, false
+local armed, savedOpponent, guardSeen, hitSeen = false, nil, false, false
 
 local function force(value)
     emu:write32(S.gRngValue, (((value << 16) - 24691) * CFG.inverse) & 0xFFFFFFFF)
@@ -266,10 +307,23 @@ local function setBreakpoints()
         if within(caller, CFG.sites.Cmd_critcalc) then force(1) end -- no critical hit
         if within(caller, CFG.sites.Cmd_adjustnormaldamage) then force(0) end -- full damage
         if within(caller, CFG.sites.Cmd_accuracycheck) then force(0) end -- hit
+        if not scenario.foeDouble then return end
+        -- The foe's AI: target Random() & 2, then its choice among best moves.
+        if within(caller, CFG.sites.BattleAI_SetupAIData) then force(HOLDER) end
+        if within(caller, CFG.sites.BattleAI_ChooseMoveOrAction) then force(1) end
+        if armed and not hitSeen and within(caller, CFG.sites.Cmd_accuracycheck)
+           and emu:read8(S.gBattlerAttacker) == FOE and emu:read16(S.gCurrentMove) == scenario.move then
+            hitSeen = true
+            local target = emu:read8(S.gBattlerTarget)
+            log("hit", FOE, target, emu:read16(S.gCurrentMove), emu:read8(S.gCurrMovePos),
+                emu:read32(S.gStatuses3 + 4 * target), emu:read32(S.gBattleTypeFlags))
+            logState("hit")
+            logPP("hit", FOE, "foepp")
+        end
     end, S.Random)
 
     emu:setBreakpoint(function()
-        if scenario.enemy and armed and not savedOpponent
+        if (scenario.enemy or scenario.foeDouble) and armed and not savedOpponent
            and emu:read8(S.gBattleCommunication + 3) == MOVE_EFFECT_STEAL_ITEM then
             savedOpponent = emu:read16(S.gTrainerBattleOpponent_A)
             emu:write16(S.gTrainerBattleOpponent_A, SECRET_BASE)
@@ -288,6 +342,7 @@ local function setBreakpoints()
         log("after", hp(0), hp(1), hp(2), hp(3))
         logState("after")
         if scenario.record then logPP("after") end
+        if scenario.foeDouble then logPP("after", FOE, "foepp") end
     end, S.HandleFaintedMonActions)
 
     -- The player's forced replacement rebuilds the battle screen, so the
@@ -383,6 +438,9 @@ end
 
 local FOE_HOLDER_PARTY -- {species, level, item, move in all four slots}
 local function foeParty()
+    if scenario.foeDouble then
+        return {{RATTATA, 5, 0, {SPLASH, scenario.move}}, {PIDGEY, 5, 0, SPLASH}}
+    end
     if scenario.enemy then
         return {{MEOWTH, 50, 0, scenario.move}, {RATTATA, 5, 0, SPLASH}}
     end
@@ -404,7 +462,12 @@ local function patchTrainer()
         emu:write16(at + 2, member[2])
         emu:write16(at + 4, member[1])
         emu:write16(at + 6, member[3])
-        for move = 0, 3 do emu:write16(at + 8 + 2 * move, member[4]) end
+        -- One move for all four slots, or a list of them.
+        for move = 0, 3 do
+            local id = member[4]
+            if type(id) == "table" then id = id[move + 1] or 0 end
+            emu:write16(at + 8 + 2 * move, id)
+        end
     end
     local id = scenario.double and TRAINER_TWINS or TRAINER_BEN
     local entry = S.gTrainers + TRAINER_SIZE * id
@@ -416,6 +479,9 @@ local function patchTrainer()
 end
 
 local function playerParty()
+    if scenario.foeDouble then
+        return {{scenario.mate[1], 50, 0, scenario.mate[2]}, {GRIMER, scenario.level, scenario.item, scenario.holderMoves}}
+    end
     if scenario.enemy then
         return {{GRIMER, scenario.level, scenario.item, {SPLASH, 0}}, {SNORLAX, 40, 0, {SPLASH, BODY_SLAM}}}
     end
@@ -442,6 +508,8 @@ local function startBattle()
             call("SetMonMoveSlot", S.gPlayerParty + (slot - 1) * 100, member[4][i] or 0, i - 1)
         end
     end
+    -- Current HP of the second party Pokemon, so any hit knocks the holder out.
+    if scenario.foeDouble then emu:write16(S.gPlayerParty + 100 + 86, 1) end
     patchTrainer()
     emu:write32(S.gRngValue, BATTLE_SEED)
     battleStarted = true
@@ -547,6 +615,7 @@ local function play()
                     species = emu:read16(mon(holderSlot, 0))}
     assert(holderSprite.species == GRIMER, "holder is not in place")
     checkpoint("before")
+    if scenario.foeDouble then logPP("before", FOE, "foepp") end
     scenario.startHp = hp(holderSlot)
     if scenario.dbond then
         turn(1) -- Splash while the foe sets Destiny Bond
@@ -561,7 +630,15 @@ local function play()
         if scenario.foeMove then log("grudge", emu:read32(S.gStatuses3 + 4 * holderSlot)) end
     end
     armed = true
-    turn(0, 1)
+    if scenario.foeDouble then
+        chooseMove(0, scenario.mateSlot, scenario.mateTarget)
+        waitFor("holder's menu", 900, function() return awaitingAction(HOLDER) end)
+        wait(40)
+        chooseMove(HOLDER, scenario.holderMove)
+        wait(30)
+    else
+        turn(0, 1)
+    end
     local where = advance()
     if where == "menu" then checkpoint("next") end
     if scenario.reshow then
@@ -580,7 +657,12 @@ local function play()
     -- Play the battle out to check that the field draws normally afterwards.
     for _ = 1, 8 do
         if where == "field" then break end
-        if scenario.enemy then
+        if scenario.foeDouble then
+            -- Only the teammate is left: Body Slam, one foe at a time.
+            -- With one foe left the game asks for no target.
+            chooseMove(0, scenario.finisher, hp(1) > 0 and hp(3) > 0 and 1 or nil)
+            wait(30)
+        elseif scenario.enemy then
             turn(1) -- the replacement attacks
         elseif scenario.double then
             turn(0, hp(1) > 0 and 1 or 3)
