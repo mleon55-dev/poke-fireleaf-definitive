@@ -3236,6 +3236,13 @@ static void HandleTurnActionSelectionState(void)
                 case B_ACTION_CANCEL_PARTNER:
                     gBattleCommunication[gActiveBattler] = STATE_WAIT_SET_BEFORE_ACTION;
                     gBattleCommunication[GetBattlerAtPosition(BATTLE_PARTNER(GetBattlerPosition(gActiveBattler)))] = STATE_BEFORE_ACTION_CHOSEN;
+#ifdef FIRELEAF_DEFINITIVE
+                    // Forget the cancelled move. A switch or item does not overwrite it, so
+                    // Focus Punch would still charge and Rage would stay active.
+                    // Link battles keep retail behavior.
+                    if (!(gBattleTypeFlags & BATTLE_TYPE_LINK))
+                        gChosenMoveByBattler[GetBattlerAtPosition(BATTLE_PARTNER(GetBattlerPosition(gActiveBattler)))] = MOVE_NONE;
+#endif
                     BtlController_EmitEndBounceEffect(0);
                     MarkBattlerForControllerExec(gActiveBattler);
                     return;
