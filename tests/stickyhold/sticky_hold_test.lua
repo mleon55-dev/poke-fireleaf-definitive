@@ -72,6 +72,20 @@
 --   trace     Random is fixed where Trace picks between the two, and the donor
 --             is read back from the game afterwards.
 --
+-- "bench-<move>-ko-<via>-<side>" cases: a double battle (Twins) in which the
+-- holder's side has a third Pokemon in reserve. "own" is the player's side, "foe"
+-- the trainer's. BENCH_SLOTS gives the battlers; "other" is the thief's partner.
+--   holder  A Grimer with a Nugget is robbed and knocked out on the first turn,
+--           and the reserve Snorlax replaces it. -plain: Grimer has Stench.
+--   trace   A Rattata leads. It is knocked out on the first turn, the reserve
+--           Porygon replaces it and Traces the other side's Meowth, which has
+--           Sticky Hold, and the theft comes on the second turn. -plain: Meowth
+--           keeps Pickup.
+-- A player's replacement is picked in the party menu; the foe's is the game's.
+-- On the player's side the Pokemon to be knocked out have 1 HP, and a foe's theft
+-- needs the secret base opponent as above. Random is fixed where a foe's AI picks
+-- its target and move, and where Trace picks between the two opponents.
+--
 -- Records, one per line:
 --   msg|text                          each new battle message
 --   state|tag|hp,item,ability,species (x4)
@@ -104,6 +118,17 @@
 --   secretbase|opponent|now|flags     the opponent is flagged as a secret base as
 --                                     the theft's effect is about to be set
 --   restored|opponent                 put back once the move's script has ended
+--
+--   field|tag|partyIndex,species,personality,hp,item,ability,absent (x4)
+--   boxes|tag|abc (x4)                each health box's three sprites, 1 = shown
+--   faints|tag|player|foe             the battle's faint counters
+--   party|tag|side|species,personality,item,hp,friendship (x3 or x2)
+--                                     read from the party data itself
+--   in|battler|partyIndex|species|personality    who a switchin record brought in
+--   picked|slot                       the party menu slot taken for a replacement
+--   roll|trace|value                  the fixed Trace pick
+--   tracecall|fromAbilityBattleEffects           with each Trace copy record
+--                                     the records above are bench-* only
 --
 -- "link-<case>" runs <case> with BATTLE_TYPE_LINK set only while the link check
 -- itself runs. It tests that branch, not a link battle.
@@ -259,9 +284,31 @@ for name, move in pairs({["thief"] = THIEF, ["covet"] = COVET}) do
         end
     end
 end
+-- Cases with a reserve on the holder's side. "holder" ends up robbed; its
+-- partner, the thief and the thief's partner ("other") stay.
+local BENCH_SLOTS = {
+    own = {thief = {holder = 2, attacker = 1, other = 3, partner = 0},
+           covet = {holder = 0, attacker = 3, other = 1, partner = 2}},
+    foe = {thief = {holder = 1, attacker = 0, other = 2, partner = 3},
+           covet = {holder = 3, attacker = 2, other = 0, partner = 1}},
+}
+for name, move in pairs({["thief"] = THIEF, ["covet"] = COVET}) do
+    for side, slots in pairs(BENCH_SLOTS) do
+        local base = "bench-" .. name .. "-ko-"
+        SCENARIOS[base .. "holder-" .. side] = case {move = move, bench = side, via = "holder", double = true,
+            slots = slots[name]}
+        SCENARIOS[base .. "holder-" .. side .. "-plain"] = case {move = move, bench = side, via = "holder",
+            double = true, slots = slots[name], ability = STENCH}
+        for suffix, donor in pairs({[""] = STICKY_HOLD, ["-plain"] = false}) do
+            SCENARIOS[base .. "trace-" .. side .. suffix] = case {move = move, bench = side, via = "trace",
+                double = true, slots = slots[name], ability = STENCH, meowthAbility = donor or nil,
+                holderSpecies = PORYGON}
+        end
+    end
+end
 local linked = CFG.scenario:sub(1, 5) == "link-"
 local scenario = assert(SCENARIOS[linked and CFG.scenario:sub(6) or CFG.scenario], "unknown scenario")
-local holderSlot = scenario.pair and scenario.slots.holder
+local holderSlot = (scenario.pair or scenario.bench) and scenario.slots.holder
                    or scenario.foeDouble and HOLDER or scenario.enemy and 0 or 1
 local holderSpecies = scenario.holderSpecies or GRIMER
 
@@ -375,6 +422,143 @@ end
 local pending = {}
 local battleStarted, lastMessage, seen = false, "", {}
 local armed, savedOpponent, guardSeen, hitSeen, copySeen = false, nil, false, false, false
+
+local function within(address, range) return address >= range[1] and address < range[2] end
+local function force(value)
+    emu:write32(S.gRngValue, (((value << 16) - 24691) * CFG.inverse) & 0xFFFFFFFF)
+end
+
+---------------------------------------------------------------------------
+-- Records of the bench-* cases
+---------------------------------------------------------------------------
+local BOX_SPRITE = {other = 6, bar = 0x38} -- oam.affineParam and data[5] of a health box
+local GROWTH_AT = {[0] = 0, 0, 0, 0, 0, 0, 1, 1, 2, 3, 2, 3, 1, 1, 2, 3, 2, 3, 1, 1, 2, 3, 2, 3}
+
+-- A party Pokemon read straight from its data, so nothing in the game runs.
+local function partyMon(at)
+    local pid, key = emu:read32(at), emu:read32(at) ~ emu:read32(at + 4)
+    local growth = at + 32 + 12 * GROWTH_AT[pid % 24]
+    local first, third = emu:read32(growth) ~ key, emu:read32(growth + 8) ~ key
+    return string.format("%d,%u,%d,%d,%d", first & 0xFFFF, pid, first >> 16, emu:read16(at + 86),
+                         (third >> 8) & 0xFF)
+end
+
+local function logParties(tag)
+    for _, side in ipairs({"own", "foe"}) do
+        local fields = {}
+        for i = 0, (side == scenario.bench and 2 or 1) do
+            fields[#fields + 1] = partyMon((side == "own" and S.gPlayerParty or S.gEnemyParty) + 100 * i)
+        end
+        log("party", tag, side, table.unpack(fields))
+    end
+end
+
+local function shown(id)
+    return (emu:read8(S.gSprites + SPRITE_SIZE * id + 0x3E) & 5) == 1 and 1 or 0
+end
+
+local function logField(tag)
+    local fields, boxes = {}, {}
+    for b = 0, 3 do
+        fields[#fields + 1] = string.format("%d,%d,%u,%d,%d,%d,%d", emu:read16(S.gBattlerPartyIndexes + 2 * b),
+            emu:read16(mon(b, 0)), emu:read32(mon(b, 0x48)), hp(b), emu:read16(mon(b, 0x2E)),
+            emu:read8(mon(b, 0x20)), (emu:read8(S.gAbsentBattlerFlags) >> b) & 1)
+        local id = emu:read8(S.gHealthboxSpriteIds + b)
+        local at = S.gSprites + SPRITE_SIZE * id
+        boxes[#boxes + 1] = string.format("%d%d%d", shown(id), shown(emu:read16(at + BOX_SPRITE.other)),
+                                          shown(emu:read16(at + BOX_SPRITE.bar) & 0xFF))
+    end
+    log("field", tag, table.unpack(fields))
+    log("boxes", tag, table.unpack(boxes))
+    log("faints", tag, emu:read8(S.gBattleResults), emu:read8(S.gBattleResults + 1))
+    logParties(tag)
+end
+
+local benchSeen = {}
+local function benchPoint(tag)
+    if benchSeen[tag] then return end
+    benchSeen[tag] = true
+    logSprites(tag)
+    logState(tag)
+    logField(tag)
+    shot(tag)
+end
+
+local function drawnSprite(battler)
+    return {id = emu:read8(S.gBattlerSpriteIds + battler), species = emu:read16(mon(battler, 0))}
+end
+
+local aiPhase -- "lead", "theft" or "rest": what a foe's AI is to choose next
+
+local function benchBreakpoints()
+    local slots = scenario.slots
+    -- Just before a replacement is chosen: the holder's, or the lead's in a
+    -- trace case. Also reached when there is nobody left to send.
+    emu:setBreakpoint(function()
+        if not battleStarted or emu:read8(S.gBattlerFainted) ~= holderSlot or hp(holderSlot) ~= 0 then return end
+        if hitSeen then
+            benchPoint("replace")
+        elseif scenario.via == "trace" then
+            benchPoint("vacated")
+        end
+    end, S.Cmd_openpartyscreen)
+
+    local leaving, arrivedWith
+    emu:setBreakpoint(function()
+        if battleStarted then
+            local b = emu:read8(S.gBattlerFainted)
+            leaving = {b, emu:read16(mon(b, 0)), hp(b)}
+        end
+    end, S.Cmd_switchindataupdate)
+    emu:setBreakpoint(function()
+        if not leaving then return end
+        local b, species, standing = table.unpack(leaving)
+        leaving = nil
+        local at = emu:read32(S.gBattlescriptCurrInstr)
+        local how = (at >= S.BattleScript_FaintedMonSendOutNew and at < S.BattleScript_FaintedMonEnd)
+                    and "replace" or "other"
+        log("switchin", how, b, species, standing, emu:read16(mon(b, 0)), emu:read8(mon(b, 0x20)))
+        log("in", b, emu:read16(S.gBattlerPartyIndexes + 2 * b), emu:read16(mon(b, 0)),
+            string.format("%u", emu:read32(mon(b, 0x48))))
+        if scenario.via == "trace" and b == holderSlot then
+            arrivedWith = emu:read8(mon(b, 0x20))
+            holderSprite = drawnSprite(b)
+        end
+        benchPoint("entered")
+    end, S.Cmd_switchineffects)
+
+    -- Every Trace copy of the battle, as its message script is pushed.
+    emu:setBreakpoint(function()
+        if not battleStarted or emu:readRegister("r0") ~= S.BattleScript_TraceActivates then return end
+        local donor = emu:read8(S.gActiveBattler)
+        log("copy", "trace", holderSlot, donor, arrivedWith or -1, emu:read8(mon(donor, 0x20)),
+            emu:read16(mon(holderSlot, 0x2E)))
+        log("tracecall", within(emu:readRegister("lr") & ~1, CFG.sites.AbilityBattleEffects) and 1 or 0)
+    end, S.BattleScriptPushCursorAndCallback)
+end
+
+local function benchRandom(caller)
+    local slots = scenario.slots
+    if scenario.bench == "own" then
+        if within(caller, CFG.sites.BattleAI_SetupAIData) then force(holderSlot) end
+        if within(caller, CFG.sites.BattleAI_ChooseMoveOrAction) then
+            local index
+            if emu:read8(S.gActiveBattler) == slots.attacker then
+                index = aiPhase == "theft" and 1 or 0 -- Splash, then the theft move
+            else
+                index = aiPhase == "lead" and 0 or 1 -- Body Slam at a lead, else Splash
+            end
+            force(index)
+        end
+    end
+    if scenario.via == "trace" and within(caller, CFG.sites.AbilityBattleEffects)
+       and emu:read32(S.gStatuses3 + 4 * holderSlot) & STATUS3_TRACE ~= 0 then
+        local value = slots.other >= 2 and 1 or 0
+        log("roll", "trace", value)
+        force(value)
+    end
+end
+
 local function watch()
     if battleStarted and isCb2("BattleMainCB2") then
         local text = message()
@@ -384,7 +568,8 @@ local function watch()
             for tag, pattern in pairs({sticky = "STICKY HOLD made", stole = "stole", fainted = "fainted",
                                        exp = "EXP%. Point", trainer = "for winning"}) do
                 -- A lead that faints first must not stand in for the holder.
-                if text:find(pattern) and not seen[tag] and not (scenario.route and not hitSeen) then
+                if text:find(pattern) and not seen[tag]
+                   and not ((scenario.route or scenario.bench) and not hitSeen) then
                     seen[tag] = true
                     -- The defeated trainer is still on screen for the prize money.
                     pending[#pending + 1] = {tag = tag, frames = tag == "trainer" and 40 or 100}
@@ -409,11 +594,6 @@ end
 ---------------------------------------------------------------------------
 -- Breakpoints
 ---------------------------------------------------------------------------
-local function within(address, range) return address >= range[1] and address < range[2] end
-local function force(value)
-    emu:write32(S.gRngValue, (((value << 16) - 24691) * CFG.inverse) & 0xFFFFFFFF)
-end
-
 local function setBreakpoints()
     emu:setBreakpoint(function()
         if not battleStarted then return end
@@ -421,7 +601,8 @@ local function setBreakpoints()
         if within(caller, CFG.sites.Cmd_critcalc) then force(1) end -- no critical hit
         if within(caller, CFG.sites.Cmd_adjustnormaldamage) then force(0) end -- full damage
         if within(caller, CFG.sites.Cmd_accuracycheck) then force(0) end -- hit
-        if not (scenario.foeDouble or scenario.gain) then return end
+        if not (scenario.foeDouble or scenario.gain or scenario.bench) then return end
+        if scenario.bench then benchRandom(caller) end
         -- The AI's one-in-two roll to switch out of a move its bench is immune to.
         if scenario.route == "switch" and within(caller, CFG.sites.FindMonWithFlagsAndSuperEffective) then
             force(0)
@@ -441,7 +622,8 @@ local function setBreakpoints()
                 force(scenario.slots.donor >= 2 and 1 or 0)
             end
         end
-        local attacker = scenario.pair and scenario.slots.attacker or scenario.foeDouble and FOE or 1 - holderSlot
+        local attacker = (scenario.pair or scenario.bench) and scenario.slots.attacker
+                         or scenario.foeDouble and FOE or 1 - holderSlot
         if armed and not hitSeen and within(caller, CFG.sites.Cmd_accuracycheck)
            and emu:read8(S.gBattlerAttacker) == attacker and emu:read16(S.gCurrentMove) == scenario.move then
             hitSeen = true
@@ -521,7 +703,8 @@ local function setBreakpoints()
     end
 
     emu:setBreakpoint(function()
-        if (scenario.enemy or scenario.foeDouble or scenario.pair == "own") and armed and not savedOpponent
+        if (scenario.enemy or scenario.foeDouble or scenario.pair == "own" or scenario.bench == "own")
+           and armed and not savedOpponent
            and emu:read8(S.gBattleCommunication + 3) == MOVE_EFFECT_STEAL_ITEM then
             savedOpponent = emu:read16(S.gTrainerBattleOpponent_A)
             emu:write16(S.gTrainerBattleOpponent_A, SECRET_BASE)
@@ -535,7 +718,7 @@ local function setBreakpoints()
     emu:setBreakpoint(function()
         if not (armed and (hp(holderSlot) < scenario.startHp or seen.sticky)) then return end
         -- startHp is the lead's; wait until the holder itself has been hit.
-        if scenario.route and not hitSeen then return end
+        if (scenario.route or scenario.bench) and not hitSeen then return end
         armed = false
         if savedOpponent then
             emu:write16(S.gTrainerBattleOpponent_A, savedOpponent)
@@ -551,13 +734,15 @@ local function setBreakpoints()
     -- The player's forced replacement rebuilds the battle screen, so the
     -- pictures are read just before the party screen opens.
     local replacing = false
-    emu:setBreakpoint(function()
-        if scenario.enemy and not replacing and hp(holderSlot) == 0 then
-            replacing = true
-            logSprites("replace")
-            shot("replace")
-        end
-    end, S.Cmd_openpartyscreen)
+    if not scenario.bench then -- those cases set their own on this address
+        emu:setBreakpoint(function()
+            if scenario.enemy and not replacing and hp(holderSlot) == 0 then
+                replacing = true
+                logSprites("replace")
+                shot("replace")
+            end
+        end, S.Cmd_openpartyscreen)
+    end
 
     -- The link check. A second breakpoint at the command's return address
     -- restores the flags before anything else can read them.
@@ -585,6 +770,8 @@ local function setBreakpoints()
             log("faintstep", emu:read32(S.gBattleTypeFlags))
         end
     end, S.Cmd_tryfaintmon)
+
+    if scenario.bench then benchBreakpoints() end
 end
 
 ---------------------------------------------------------------------------
@@ -637,7 +824,7 @@ local function patchSpecies()
         patchRom(at, scenario.meowthAbility)
         patchRom(at + 1, scenario.meowthAbility)
     end
-    if scenario.pair then -- the donor that is not wanted; left as it is
+    if scenario.pair or scenario.bench then -- the Pidgey; left as it is
         at = S.gSpeciesInfo + SPECIES_INFO_SIZE * PIDGEY + ABILITIES
         assert(emu:read8(at) == KEEN_EYE and emu:read8(at + 1) == 0, "unexpected Pidgey Abilities")
     end
@@ -672,9 +859,42 @@ local function pairSide(side)
     return members
 end
 
+-- One side of a bench-* case, {species, level, item, moves} in party order:
+-- the battlers on the left and right, then the reserve on the holder's side.
+local function benchSide(side)
+    local members, slots = {}, scenario.slots
+    local own = scenario.bench == "own"
+    local holding = (side == 0) == own
+    local moves = side == 0 and {SPLASH, BODY_SLAM} or {SPLASH}
+    for b = side, side + 2, 2 do
+        local member
+        if holding then
+            local level = own and 50 or 5
+            if b == slots.holder then
+                member = scenario.via == "holder" and {GRIMER, level, NUGGET, moves} or {RATTATA, level, 0, moves}
+            else
+                member = {scenario.via == "holder" and RATTATA or SNORLAX, level, STARDUST, moves}
+            end
+        elseif b == slots.attacker then
+            member = {PIDGEY, own and 5 or 50, 0,
+                      side == 0 and {SPLASH, scenario.move, BODY_SLAM} or {SPLASH, scenario.move}}
+        else
+            member = {MEOWTH, own and 5 or 50, PEARL,
+                      side == 1 and scenario.via == "trace" and {BODY_SLAM, SPLASH} or {SPLASH}}
+        end
+        members[#members + 1] = member
+    end
+    if holding then
+        members[3] = scenario.via == "holder" and {SNORLAX, own and 50 or 5, 0, moves}
+                     or {PORYGON, own and 50 or 5, NUGGET, {SPLASH}}
+    end
+    return members
+end
+
 local FOE_HOLDER_PARTY -- {species, level, item, move in all four slots}
 local function foeParty()
     if scenario.pair then return pairSide(1) end
+    if scenario.bench then return benchSide(1) end
     if scenario.foeDouble then
         return {{RATTATA, 5, 0, {SPLASH, scenario.move}}, {PIDGEY, 5, 0, SPLASH}}
     end
@@ -721,6 +941,7 @@ end
 
 local function playerParty()
     if scenario.pair then return pairSide(0) end
+    if scenario.bench then return benchSide(0) end
     if scenario.foeDouble then
         return {{scenario.mate[1], 50, 0, scenario.mate[2]}, {GRIMER, scenario.level, scenario.item, scenario.holderMoves}}
     end
@@ -756,9 +977,14 @@ local function startBattle()
     if scenario.foeDouble then emu:write16(S.gPlayerParty + 100 + 86, 1) end
     if scenario.holderHp then emu:write16(S.gPlayerParty + 86, scenario.holderHp) end
     if scenario.pair == "own" then emu:write16(S.gPlayerParty + holderSlot // 2 * 100 + 86, 1) end
+    if scenario.bench == "own" then
+        emu:write16(S.gPlayerParty + holderSlot // 2 * 100 + 86, 1)
+        if scenario.via == "trace" then emu:write16(S.gPlayerParty + 200 + 86, 1) end
+    end
     patchTrainer()
     emu:write32(S.gRngValue, BATTLE_SEED)
     battleStarted = true
+    aiPhase = scenario.via == "trace" and "lead" or "theft"
     call("StartTrainerBattle")
     waitFor("battle", 2000, function() return isCb2("BattleMainCB2") end)
 end
@@ -789,7 +1015,16 @@ local function advance()
                     shot("party-screen")
                     partyPicks = partyPicks + 1
                     assert(partyPicks <= 3, "stuck on the party screen")
-                    press(DOWN) press(A, 40) press(A, 60)
+                    if scenario.bench then
+                        for _ = 1, 6 do
+                            if emu:read8(S.gPartyMenu + 9) == 2 then break end
+                            press(DOWN)
+                        end
+                        log("picked", emu:read8(S.gPartyMenu + 9))
+                        press(A, 40) press(A, 60)
+                    else
+                        press(DOWN) press(A, 40) press(A, 60)
+                    end
                     break
                 end
             end
@@ -844,7 +1079,7 @@ local function finish()
             log("end", string.format("party0_pp%d=%d", move + 1, get(0, MON_DATA_PP1 + move)))
         end
     end
-    for slot = 0, 1 do
+    for slot = 0, (scenario.bench == "own" and 2 or 1) do
         log("end", string.format("party%d_item=%d", slot, get(slot, 12)))
         log("end", string.format("party%d_exp=%d", slot, get(slot, 25)))
         log("end", string.format("party%d_friendship=%d", slot, get(slot, 32)))
@@ -903,8 +1138,73 @@ local function playPair()
     finish()
 end
 
+-- One turn of a bench-* case. choices[b] is {slot, target} for the player's
+-- battler b. A fainted battler gets no menu, and with one other battler left
+-- the game asks for no target.
+local function benchTurn(choices)
+    for _, b in ipairs({0, 2}) do
+        if hp(b) > 0 then
+            waitFor("battler " .. b .. "'s menu", 900, function() return awaitingAction(b) end)
+            wait(40)
+            local others = 0
+            for other = 0, 3 do
+                if other ~= b and hp(other) > 0 then others = others + 1 end
+            end
+            local slot, target = choices[b][1], choices[b][2]
+            chooseMove(b, slot, others > 1 and target or nil)
+        end
+    end
+    wait(30)
+end
+
+local function playBench()
+    local slots, own = scenario.slots, scenario.bench == "own"
+    local function choices(attack)
+        local result = {[0] = {0}, [2] = {0}} -- Splash
+        if not own and attack then result[slots.attacker] = {attack, holderSlot} end
+        return result
+    end
+    local function nextTurn(tag)
+        assert(advance() == "menu", "no menu at " .. tag)
+        benchPoint(tag)
+    end
+    holderSprite = drawnSprite(holderSlot)
+    benchPoint("before")
+    if scenario.via == "trace" then
+        benchTurn(choices(2)) -- Body Slam on the lead
+        aiPhase = "theft"
+        nextTurn("copied")
+    end
+    scenario.startHp = hp(holderSlot)
+    armed = true
+    benchTurn(choices(1)) -- the theft
+    aiPhase = "rest"
+    nextTurn("next")
+    benchTurn(choices()) -- everyone Splashes; the replacement acts
+    nextTurn("later")
+    local where = "menu"
+    for _ = 1, 10 do
+        -- Body Slam, one opponent at a time.
+        local attack = choices()
+        if own then
+            local foe = hp(slots.attacker) > 0 and slots.attacker or slots.other
+            attack = {[0] = {1, foe}, [2] = {1, foe}}
+        else
+            local foe = hp(slots.partner) > 0 and slots.partner or slots.holder
+            attack[slots.attacker] = {2, foe}
+        end
+        benchTurn(attack)
+        where = advance()
+        if where == "field" then break end
+    end
+    assert(where == "field", "battle did not end")
+    finish()
+    logParties("end")
+end
+
 local function play()
     assert(advance() == "menu", "no first menu")
+    if scenario.bench then return playBench() end
     if not scenario.route then
         holderSprite = {id = emu:read8(S.gBattlerSpriteIds + holderSlot),
                         species = emu:read16(mon(holderSlot, 0))}

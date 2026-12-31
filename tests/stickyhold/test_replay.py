@@ -15,9 +15,25 @@ retail 1.1 and eight Definitive logs per game. It removes each of them in turn,
 then whole groups. It also adds pre-fix logs to the temporary copy, unrelated
 ones and copies of the retail logs under the player-side pre-fix names, to check
 when pre-fix runs are judged.
+
+--replacement takes the archive of bench-* cases, 16 retail 1.1 and 16
+Definitive logs per game, and removes single logs, one side and every log, or
+spoils one record of one log, after which the replay must still judge the rest.
+
+It then runs verdict tests of run.py's live dispatch with no emulator: main()
+is called with its stub, symbol and run steps replaced, and archived logs stand
+in for what each build would write. Retail logs stand in for the pre-fix build;
+no pre-fix ROM has run these cases.
+
+The pre-fix controls come last. They replay copies of the archive with retail
+logs copied under pre-fix names, again only as stand-ins for the verdict, and
+spoil, remove or replace one of them at a time.
 """
 import argparse
+import contextlib
 import hashlib
+import importlib.util
+import io
 import shutil
 import subprocess
 import sys
@@ -248,19 +264,346 @@ def player_main(args):
     sys.exit(1 if failed else 0)
 
 
+def load_runner():
+    """A private copy of run.py. "run" is already the roamer module it imports."""
+    spec = importlib.util.spec_from_file_location("stickyhold_run", HERE / "run.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def live_dispatch(args, replacement, game, builds, stand_ins):
+    """run.py's main() over the bench-* cases. builds is its --builds, or None for
+    the default; stand_ins names the archived logs each build's run writes. The
+    .gba files are empty placeholders that nothing reads."""
+    runner = load_runner()
+    logs = {"stock": f"stock-{game}_rev1", "fixed": f"fixed-{game}"}
+    with tempfile.TemporaryDirectory(prefix="stickyhold-verdict-") as folder:
+        work = Path(folder).resolve()
+        built = work / "roms"
+        definitive = f"pokefireleafdefinitive_{game}.gba"
+        for rom in (built / f"poke{game}_rev1.gba", built / definitive, work / "prefix" / definitive):
+            rom.parent.mkdir(exist_ok=True)
+            rom.touch()
+
+        def archived_run(run_args, run_work, key, rom, name, stub, syms):
+            log = run_work / "runs" / f"{key}-{name}" / "run.log"
+            log.parent.mkdir(parents=True)
+            shutil.copy(args.work / "runs" / f"{logs[stand_ins[key.split('-')[0]]]}-{name}" / "run.log", log)
+            return runner.parse(log)
+
+        runner.run = archived_run
+        runner.build_stub = lambda *unused: []
+        runner.symbols = lambda *unused: ({}, {})
+        argv = ["run.py", "--work", folder, "--roms", str(built), "--game", game,
+                "--scenarios", *replacement.CASES] + (["--builds", *builds] if builds else [])
+        output, kept, status = io.StringIO(), sys.argv, None
+        sys.argv = argv
+        try:
+            with contextlib.redirect_stdout(output):
+                runner.main()
+        except SystemExit as done:
+            status = done.code
+        finally:
+            sys.argv = kept
+    return status, output.getvalue().splitlines()
+
+
+def verdict_tests(args, replacement):
+    """(passed, run)"""
+    def results(lines, label):
+        """name: the case's line for that build."""
+        found = {}
+        for line in lines:
+            parts = line.split()
+            if len(parts) > 1 and parts[0] in replacement.CASES and parts[1].startswith(f"{label}-"):
+                found[parts[0]] = line
+        return found
+
+    print("verdict tests of run.py's live dispatch: archived logs stand in for the builds; "
+          "no ROM runs, and no pre-fix ROM has run these cases")
+    cases = [replacement.Case(name) for name in replacement.CASES]
+    passed = total = 0
+    for game in GAMES:
+        # (title, --builds, logs standing in, build judged, what each Sticky Hold failure says)
+        for title, builds, stand_ins, judged, reasons in (
+                ("retail logs as prefix, default builds", None,
+                 {"stock": "stock", "prefix": "stock", "fixed": "fixed"}, "prefix", []),
+                ("retail logs as fixed", ["stock", "fixed"], {"stock": "stock", "fixed": "stock"}, "fixed",
+                 ["holder faint messages 0, wanted 1"]),
+                ("Definitive logs as prefix", ["stock", "prefix"], {"stock": "stock", "prefix": "fixed"},
+                 "prefix", ["messages only Definitive printed", "end values"])):
+            status, lines = live_dispatch(args, replacement, game, builds, stand_ins)
+            problems = []
+            if status != (1 if reasons else 0):
+                problems.append(f"exit status {status}")
+            for label in stand_ins:
+                seen = results(lines, label)
+                if len(seen) != len(cases):
+                    problems.append(f"{len(seen)} {label} cases judged, wanted {len(cases)}")
+                    continue
+                for case in cases:
+                    line, wanted = seen[case.name], reasons if label == judged and case.sticky else []
+                    # A pre-fix run that shows Definitive's party data must be told so.
+                    if label == judged == "prefix" and wanted and case.own:
+                        wanted = wanted + ["own party at"]
+                    if not wanted and not line.endswith("  PASS"):
+                        problems.append(f"{label} {case.name} did not pass: {line.split('FAIL: ')[-1][:200]}")
+                    elif wanted and not ("FAIL: " in line and all(reason in line for reason in wanted)):
+                        problems.append(f"{label} {case.name} did not fail for {wanted}")
+            failed = sum("FAIL: " in line for line in results(lines, judged).values())
+            total += 1
+            passed += not problems
+            print(f"{'PASS' if not problems else 'FAIL'} verdict test, {game}, {title:<40} "
+                  f"{judged}: {len(cases) - failed} pass, {failed} fail"
+                  + ("" if not problems else ": " + "; ".join(problems[:4])))
+    return passed, total
+
+
+def prefix_controls(args, replacement):
+    """(passed, run). Replays with stand-in pre-fix logs beside the archive."""
+    def standing_in(game, names=replacement.CASES, source="stock"):
+        """{pre-fix log: the archived log copied under its name}"""
+        origin = f"stock-{game}_rev1" if source == "stock" else f"fixed-{game}"
+        return {f"prefix-{game}-{name}": f"{origin}-{name}" for name in names}
+
+    both = {**standing_in("firered"), **standing_in("leafgreen")}
+    archive = [f"{label}-{name}" for label in ("stock-firered_rev1", "stock-leafgreen_rev1",
+                                               "fixed-firered", "fixed-leafgreen") for name in replacement.CASES]
+    cases = len(replacement.CASES)
+    unchanged_totals = []
+    for group, build in (("edited logs", replacement.mutations), ("record controls", replacement.record_controls)):
+        made = 2 * sum(len(build(replacement.Case(name))) for name in replacement.CASES)
+        unchanged_totals.append(f"{group} rejected {made}/{made}")
+
+    # (title, --replacement-only, added logs, {log: edit}, {game: pre-fix cases
+    # passed}, pre-fix logs reported missing, FAIL line wanted as (start, text))
+    controls = []
+    for only, mode in ((True, "--replacement-only"), (False, "plain --replay")):
+        controls.append((f"complete stand-ins, {mode}", only, both, {}, {game: cases for game in GAMES}, [], None))
+        for game in GAMES:
+            # A link case is in no group, so plain --replay still sees a bench-only archive.
+            other = f"prefix-{game}-{'thief-ko' if only else 'link-thief-ko'}"
+            controls.append((f"{game} stand-ins only, {mode}", only, standing_in(game), {}, {game: cases}, [], None))
+            controls.append((f"unrelated {game} pre-fix log, {mode}", only,
+                             {other: f"stock-{game}_rev1-bench-thief-ko-holder-foe"}, {}, {}, [], None))
+    name = "bench-thief-ko-holder-foe"
+    # A stand-in already draws the old holder on the trainer's screen, so the
+    # conflicting copy flips the record's flag instead.
+    flipped = replacement.value("sprites|trainer|", 2, 0, lambda v: 1 - v)
+    for game in GAMES:
+        absent = f"prefix-{game}-{name}"
+        short = {label: source for label, source in both.items() if label != absent}
+        controls.append((f"{game} set short of one case", True, short, {},
+                         {each: cases - (each == game) for each in GAMES}, [absent], None))
+        lone = standing_in(game, [name])
+        controls.append((f"{game} set of one case", False, lone, {}, {game: 1},
+                         [f"prefix-{game}-{case}" for case in replacement.CASES if case != name], None))
+        one_bad = {each: cases - (each == game) for each in GAMES}
+        for what, edit, reason in (
+                ("duplicate trainer record", replacement.beside("sprites|trainer|", flipped),
+                 "2 sprites|trainer records"),
+                ("done|0", replacement.value("done|", 1, 0, 0), "completion records ['done|0']"),
+                ("malformed field|entered", replacement.value("field|entered|", 2, 1, "x"),
+                 "malformed field|entered record"),
+                ("logged error", replacement.append("error|edited in"), "the script stopped: edited in")):
+            controls.append((f"{what}, {game}", True, both, {absent: edit}, one_bad, [],
+                             (f"prefix-{game} {name}: ", reason)))
+        controls.append((f"Definitive log as pre-fix, {game}", True,
+                         {**both, **standing_in(game, [name], "fixed")}, {}, one_bad, [],
+                         (f"prefix-{game} {name}: ", "holder faint messages 1, wanted 0")))
+
+    print("pre-fix controls: retail logs copied under pre-fix names are stand-ins for the verdict; "
+          "no pre-fix ROM has run these cases")
+    passed = 0
+    for title, only, added, spoil, wanted, missing, failure in controls:
+        with tempfile.TemporaryDirectory(prefix="stickyhold-prefix-") as folder:
+            runs = Path(folder).resolve() / "runs"
+            shutil.copy(args.work / replacement.NOTE, folder)
+            for label, source in [(label, label) for label in archive] + list(added.items()):
+                (runs / label).mkdir(parents=True)
+                shutil.copy(args.work / "runs" / source / "run.log", runs / label / "run.log")
+            for label, edit in spoil.items():
+                log = runs / label / "run.log"
+                log.write_text(edit(log.read_text(errors="replace")) + "\n")
+            command = [sys.executable, "-I", "-B", str(HERE / "run.py"), "--replay", "--work", folder]
+            done = subprocess.run(command + (["--replacement-only"] if only else []),
+                                  capture_output=True, text=True)
+        lines = (done.stdout + done.stderr).splitlines()
+        problems = []
+        if done.returncode != (1 if missing or failure else 0):
+            problems.append(f"exit status {done.returncode}")
+        if done.stderr or any("Traceback" in line for line in lines):
+            problems.append(f"traceback or stderr output: {done.stderr[-300:]}")
+        for total in ([f"cases passed {2 * 2 * cases}/{2 * 2 * cases};"] + unchanged_totals):
+            if not any(line.startswith("replacement: ") and total in line for line in lines):
+                problems.append(f"the retail and Definitive total '{total}' changed")
+        tallies = [f"{game:<10} {'pre-fix':<10} {good}/{cases} replacement cases passed"
+                   for game, good in wanted.items()]
+        if wanted:
+            tallies.append("replacement: pre-fix cases passed "
+                           + ", ".join(f"{game} {good}/{cases}" for game, good in wanted.items()))
+        printed = [line for line in lines if " pre-fix " in line and "replacement" in line]
+        if sorted(printed) != sorted(tallies):
+            problems.append(f"pre-fix totals {printed}, wanted {tallies}")
+        reported = sorted(line for line in lines if line.startswith("missing log:"))
+        if reported != sorted(f"missing log: {runs / label / 'run.log'}" for label in missing):
+            problems.append(f"{len(reported)} logs reported missing, wanted {len(missing)}")
+        other = [line for line in lines if line.startswith("FAIL:") and not line.startswith("FAIL: missing log: ")]
+        if failure:
+            start, text = failure
+            if len(other) != 1 or not other[0].startswith(f"FAIL: {start}") or text not in other[0]:
+                problems.append(f"wanted one failure '{start}...{text}', got {[line[:200] for line in other]}")
+        elif other:
+            problems.append(f"failures besides missing logs: {other[:3]}")
+        passed += not problems
+        totals = ", ".join(f"{game} {good}/{cases}" for game, good in wanted.items()) or "not judged"
+        print(f"{'PASS' if not problems else 'FAIL'} {title:<52} exit {done.returncode}; pre-fix {totals}"
+              + ("" if not problems else ": " + "; ".join(problems)))
+    return passed, len(controls)
+
+
+def replacement_main(args):
+    sys.path.insert(0, str(HERE))
+    sys.dont_write_bytecode = True
+    import replacement
+
+    stock = [f"stock-{game}_rev1-{name}" for game in GAMES for name in replacement.CASES]
+    fixed = [f"fixed-{game}-{name}" for game in GAMES for name in replacement.CASES]
+    absent = [label for label in stock + fixed if not (args.work / "runs" / label / "run.log").is_file()]
+    if absent:
+        sys.exit(f"{args.work / 'runs'} lacks {len(absent)} of 64 logs: {', '.join(absent[:4])}")
+    edits = {name: len(replacement.mutations(replacement.Case(name))) for name in replacement.CASES}
+    controls = {name: len(replacement.record_controls(replacement.Case(name))) for name in replacement.CASES}
+    total, records = 2 * sum(edits.values()), 2 * sum(controls.values())
+    sticky = 2 * sum(replacement.Case(name).sticky for name in replacement.CASES)
+
+    def lost(removed):
+        """(cases, retail negatives, edited logs, record controls) a replay cannot
+        pass without them."""
+        cases = negatives = rejected = spoiled = 0
+        for game in GAMES:
+            for name in replacement.CASES:
+                no_stock = f"stock-{game}_rev1-{name}" in removed
+                no_fixed = f"fixed-{game}-{name}" in removed
+                cases += no_stock + (no_stock or no_fixed)
+                negatives += no_stock and replacement.Case(name).sticky
+                rejected += edits[name] * (no_stock or no_fixed)
+                spoiled += controls[name] * (no_stock or no_fixed)
+        return cases, negatives, rejected, spoiled
+
+    # name: (logs removed, --replacement-only)
+    scenarios = {"nothing missing": ([], True), "nothing missing, plain --replay": ([], False)}
+    for game in GAMES:
+        for name in ("bench-thief-ko-holder-foe", "bench-covet-ko-trace-own-plain"):
+            for label in (f"stock-{game}_rev1-{name}", f"fixed-{game}-{name}"):
+                scenarios[f"no {label}"] = ([label], True)
+    scenarios["no retail logs"] = (stock, True)
+    scenarios["no Definitive logs"] = (fixed, True)
+    scenarios["whole archive"] = (stock + fixed, True)
+    scenarios["whole archive, plain --replay"] = (stock + fixed, False)
+
+    # name: (logs removed, --replacement-only, {log: edit}, FAIL lines that must
+    # appear as (start, text), cases lost, retail negatives lost)
+    scenarios = {name: (removed, only, {}, [], None, None) for name, (removed, only) in scenarios.items()}
+    name = "bench-thief-ko-holder-foe"
+    bad_value = replacement.value("field|entered|", 2, 1, "x")
+    stale = replacement.draw("trainer", replacement.Case(name).h)
+    for game in GAMES:
+        for what, edit, reason in (
+                ("malformed field|entered", bad_value, "malformed field|entered record"),
+                ("clean then stale trainer", replacement.beside("sprites|trainer|", stale),
+                 "2 sprites|trainer records"),
+                ("done|0", replacement.value("done|", 1, 0, 0), "completion records ['done|0']"),
+                ("logged error", replacement.append("error|edited in"), "the script stopped: edited in")):
+            scenarios[f"{what}, fixed {game}"] = (
+                [], True, {f"fixed-{game}-{name}": edit}, [(f"fixed-{game} {name}: ", reason)], 1, 0)
+        # A bad retail log fails itself, the comparison with it and the negative.
+        scenarios[f"malformed field|entered, stock {game}"] = (
+            [], True, {f"stock-{game}_rev1-{name}": bad_value},
+            [(f"stock-{game} {name}: ", "malformed field|entered record"),
+             (f"fixed-{game} {name}: ", "stock control: malformed field|entered record"),
+             (f"{game} {name}: retail judged as fixed", "malformed field|entered record")], 2, 1)
+
+    before, failed = digest(args.work / "runs"), 0
+    for name, (removed, only, spoil, failures, cases_lost, negatives_lost) in scenarios.items():
+        cases, negatives, rejected, spoiled = lost(set(removed))
+        for label in spoil:  # its case's edits are skipped, as for a missing log
+            game, case = label.split("-")[1].split("_")[0], label[label.index("bench-"):]
+            rejected, spoiled = rejected + edits[case], spoiled + controls[case]
+        if spoil:
+            cases, negatives = cases_lost, negatives_lost
+        with tempfile.TemporaryDirectory(prefix="stickyhold-replay-") as folder:
+            runs = Path(folder).resolve() / "runs"
+            shutil.copy(args.work / replacement.NOTE, folder)
+            for label in stock + fixed:
+                (runs / label).mkdir(parents=True)
+                shutil.copy(args.work / "runs" / label / "run.log", runs / label / "run.log")
+            gone = [runs / label / "run.log" for label in removed]
+            for path in gone:
+                path.unlink()
+            for label, edit in spoil.items():
+                log = runs / label / "run.log"
+                log.write_text(edit(log.read_text(errors="replace")) + "\n")
+            command = [sys.executable, "-I", "-B", str(HERE / "run.py"), "--replay", "--work", folder]
+            done = subprocess.run(command + (["--replacement-only"] if only else []),
+                                  capture_output=True, text=True)
+        lines = (done.stdout + done.stderr).splitlines()
+        problems = []
+        if done.returncode != (1 if gone or spoil else 0):
+            problems.append(f"exit status {done.returncode}")
+        if done.stderr:
+            problems.append(f"stderr output: {done.stderr[-300:]}")
+        summary = (f"replacement: cases passed {64 - cases}/64; retail judged as fixed {sticky - negatives}/{sticky} "
+                   f"Sticky Hold cases fail; edited logs rejected {total - rejected}/{total}")
+        for wanted in (summary, f"replacement: record controls rejected {records - spoiled}/{records}"):
+            if wanted not in lines:
+                problems.append(f"summary is not '{wanted}'")
+        missing = sorted(line for line in lines if line.startswith("missing log:"))
+        if missing != sorted(f"missing log: {path}" for path in gone):
+            problems.append(f"{len(missing)} logs reported missing, wanted the {len(gone)} removed")
+        other = [line for line in lines if line.startswith("FAIL:") and not line.startswith("FAIL: missing log: ")]
+        for start, text in failures:
+            named = [line for line in other if line.startswith(f"FAIL: {start}") and text in line]
+            if not named:
+                problems.append(f"no failure '{start}...{text}'")
+            other = [line for line in other if line not in named]
+        if other:
+            problems.append(f"failures besides missing logs: {other[:3]}")
+        failed += bool(problems)
+        print(f"{'PASS' if not problems else 'FAIL'} {name:<52} exit {done.returncode}, {len(gone)} removed, "
+              f"{len(spoil)} spoiled; {64 - cases}/64 cases, {total - rejected}/{total} edits, "
+              f"{records - spoiled}/{records} record controls"
+              + ("" if not problems else ": " + "; ".join(problems)))
+    print(f"{len(scenarios) - failed}/{len(scenarios)} scenarios passed")
+    passed, run = verdict_tests(args, replacement)
+    print(f"{passed}/{run} verdict tests passed")
+    held, made = prefix_controls(args, replacement)
+    print(f"{held}/{made} pre-fix controls passed")
+    changed = digest(args.work / "runs") != before
+    if changed:
+        print("FAIL an original log changed")
+    print(f"original logs {'CHANGED' if changed else 'unchanged'}, sha256 {before[:16]}")
+    sys.exit(1 if failed or changed or passed != run or held != made else 0)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--work", type=Path, help="the archive to copy")
     parser.add_argument("--player-gain", action="store_true", help="the archive is a standalone player-side one")
     parser.add_argument("--show", action="store_true", help="print each replay's diagnostics")
+    parser.add_argument("--replacement", action="store_true", help="the archive is one of bench-* cases")
     args = parser.parse_args()
     args.work = args.work or (WORK.with_name("stickyhold-player-gain") if args.player_gain else WORK)
     if args.player_gain:
         player_main(args)
+    if args.replacement:
+        replacement_main(args)
     # Link-branch logs are not replayed, so they do not count. The switch-in
     # group is replayed on its own and is left out of the copies.
     logs = sorted(log for log in (args.work / "runs").glob("*/run.log")
-                  if not any(part in log.parent.name for part in ("-link-", "-ko-trace-switch", "-ko-trace-replace")))
+                  if not any(part in log.parent.name
+                             for part in ("-link-", "-ko-trace-switch", "-ko-trace-replace", "-bench-")))
     every = (TWO_TURN_NOTE, FOE_NOTE, GAIN_NOTE, PLAYER_GAIN_NOTE, PAIR_NOTE)
     notes = [args.work / name for name in every if (args.work / name).is_file()]
     two_turn, foe, gain, player, pair = ((args.work / name) in notes for name in every)

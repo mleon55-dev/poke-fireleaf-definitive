@@ -59,6 +59,11 @@ battler's picture and item, and the logs name donor, recipient, attacker and
 target by battler. They have no link-* form. An archive of these cases alone is
 replayed without asking for any other.
 
+The "bench-*" cases are double battles whose holder's side has a reserve: the
+reserve replaces the knocked-out holder, or a Trace user comes in for a fainted
+lead. Their verdicts, edited-log controls and replay are in replacement.py.
+--replay --replacement-only judges just these.
+
 To run the build from before the fix, keep its .gba and .elf in a folder; the
 default is build/stickyhold-test/prefix/. It must behave as stock does.
 
@@ -84,6 +89,8 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE.parent / "roamer"))
 from run import autorun_entry, build_stub, tool  # noqa: E402
+sys.path.insert(0, str(HERE))
+import replacement  # noqa: E402
 
 SITES = ["Cmd_critcalc", "Cmd_adjustnormaldamage", "Cmd_accuracycheck",
          "BattleAI_SetupAIData", "BattleAI_ChooseMoveOrAction", "FindMonWithFlagsAndSuperEffective",
@@ -94,6 +101,7 @@ gMultiUsePlayerCursor gTrainers gTrainerBattleOpponent_A HandleFaintedMonActions
 gBattleCommunication gSprites gMultiuseSpriteTemplate gBattlerSpriteIds gBattleOutcome gBattleResults
 gSpeciesInfo gSaveBlock2Ptr Cmd_openpartyscreen Random ZeroPlayerPartyMons ScriptGiveMon SetMonMoveSlot FlagSet
 gStatuses3 gBattlerAttacker gBattlerTarget gCurrentMove gCurrMovePos
+gBattlerPartyIndexes gHealthboxSpriteIds gPartyMenu gEnemyParty gBattlerFainted gAbsentBattlerFlags
 StartTrainerBattle GetMonData3 Cmd_jumpifword Cmd_tryfaintmon gBattleTypeFlags gBattlescriptCurrInstr
 BattleScript_StickyHoldActivates BattleScript_MoveEnd Cmd_trycopyability
 gActiveBattler BattleScriptPushCursorAndCallback BattleScript_TraceActivates
@@ -1583,6 +1591,11 @@ def replay(work, player_only=False):
     foe = gain or archived(FOE_NOTE, FOE_CASES)
     two_turn = foe or archived(TWO_TURN_NOTE, TWO_TURN_CASES)
     pair = not player_only and archived(PAIR_NOTE, PAIR_CASES)
+    bench = not player_only and archived(replacement.NOTE, replacement.CASES)
+    # An archive made for the bench-* cases only.
+    others = CASES + TWO_TURN_CASES + FOE_CASES + GAIN_CASES + PLAYER_GAIN_CASES + PAIR_CASES + SWITCHIN_CASES
+    if bench and not logged(others):
+        return report(replacement.replay(work))
     switchin = not player_only and archived(SWITCHIN_NOTE, SWITCHIN_CASES)
     # An archive made for the pair-* cases only.
     alone = pair and not two_turn and not switchin and not logged(CASES)
@@ -1726,6 +1739,8 @@ def replay(work, player_only=False):
         failures.append("an archived log changed during the replay")
     if switchin:
         failures += replay_switchin(work)
+    if bench:
+        failures += replacement.replay(work)
     return report(failures)
 
 
@@ -1800,7 +1815,8 @@ def main():
     parser.add_argument("--revision", choices=("0", "1"), default="1", help="stock revision to compare with")
     parser.add_argument("--builds", nargs="+", default=["stock", "prefix", "fixed"],
                         choices=["stock", "prefix", "fixed"])
-    every = CASES + TWO_TURN_CASES + FOE_CASES + GAIN_CASES + PLAYER_GAIN_CASES + SWITCHIN_CASES + PAIR_CASES
+    every = (CASES + TWO_TURN_CASES + FOE_CASES + GAIN_CASES + PLAYER_GAIN_CASES + SWITCHIN_CASES + PAIR_CASES
+             + replacement.CASES)
     parser.add_argument("--scenarios", nargs="+", choices=every + LINK_CASES,
                         help="default: the 76 local cases, or 8 with --player-gain")
     parser.add_argument("--player-gain", action="store_true",
@@ -1812,13 +1828,19 @@ def main():
                              "--switchin-only also apply")
     parser.add_argument("--switchin-only", action="store_true",
                         help="with --replay: judge only the *-trace-switch and *-trace-replace logs")
+    parser.add_argument("--replacement-only", action="store_true",
+                        help="with --replay: judge only the bench-* logs")
     parser.add_argument("--roms", type=Path, default=REPO,
                         help="folder holding the built .gba and .elf files; they are only read")
     args = parser.parse_args()
     work = args.work.resolve()
     if args.switchin_only and not args.replay:
         parser.error("--switchin-only goes with --replay; to run these cases, name them in --scenarios")
+    if args.replacement_only and (not args.replay or args.switchin_only or args.player_gain):
+        parser.error("--replacement-only goes with --replay alone")
     if args.replay:
+        if args.replacement_only:
+            sys.exit(report(replacement.replay(work)))
         if args.switchin_only and args.player_gain:
             parser.error("--switchin-only and --player-gain name different groups")
         sys.exit(report(replay_switchin(work)) if args.switchin_only else replay(work, args.player_gain))
@@ -1850,6 +1872,8 @@ def main():
         (work / SWITCHIN_NOTE).write_text("This archive has switch-in cases; --replay needs all of them.\n")
     if set(args.scenarios) & set(PAIR_CASES):
         (work / PAIR_NOTE).write_text("This archive has pair-* cases; --replay needs all of them.\n")
+    if set(args.scenarios) & set(replacement.CASES):
+        (work / replacement.NOTE).write_text("This archive has bench-* cases; --replay needs all of them.\n")
     stub = build_stub(args, work)
     tables = {label: symbols(args, rom) for label, rom in roms.items()}
     failed = {label: 0 for label in roms}
@@ -1862,6 +1886,19 @@ def main():
                 seen = run(args, work, key, rom, name, stub, tables[label])
                 # A linked Definitive case is held to everything retail does.
                 kind = "linked" if linked and label == "fixed" else label
+                if case in replacement.CASES:
+                    log = (work / "runs" / f"{key}-{name}" / "run.log").read_text(errors="replace")
+                    seen_bench = replacement.parse(log)
+                    problems, detail = replacement.assess(kind, case, seen_bench,
+                                                          None if label == "stock" else stock)
+                    if label == "stock":
+                        stock = seen_bench
+                    elif not stock and "stock" in roms:
+                        problems.append("no stock control to compare with")
+                    failed[label] += bool(problems)
+                    print(f"{name:<34} {key:<22} {detail}  "
+                          + ("FAIL: " + "; ".join(problems) if problems else "PASS"), flush=True)
+                    continue
                 problems, detail = judge(kind, case, seen)
                 problems += guard_problems(label, linked, case, seen, tables[label][0])
                 if case not in SURVIVE and "trainer" not in seen["sprites"]:  # archived logs predate it
