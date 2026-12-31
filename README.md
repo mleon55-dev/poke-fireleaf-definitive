@@ -49,7 +49,7 @@ The following fixes are inherited from the reviewed EarthBrown work and enabled 
 | Facade AI | Scores Facade using the attacker's status. |
 | Weather AI | Clears stale weather results and respects weather suppression when scoring the affected moves. |
 | Move-history AI | Tracks observed moves for the correct Pokémon, corrects weather and sleep-move scoring, and guards move effect, power and type lookups against unavailable moves. |
-| Sticky Hold knockout | Faints the holder after a blocked Thief or Covet knockout in local battles, including Grudge PP depletion. Tests also cover gaining Sticky Hold through Skill Swap. Link battles retain retail behavior. |
+| Sticky Hold knockout | Faints the holder after a blocked Thief or Covet knockout in local battles, including Grudge PP depletion. Tests cover Skill Swap, Role Play and Trace, including doubles faint replacements and Trace activating on a replacement. Link battles retain retail behavior. |
 | Focus Punch and Rage | Clears cancelled move selections when revisiting the other battler's choice in doubles, preserving the retail link path. |
 | Soft-Boiled | Fixes the egg-shell transparency during the field animation. |
 
@@ -83,6 +83,6 @@ Stock comparison targets remain available, including `make compare_firered_rev1`
 
 ## Compatibility
 
-The project targets the retail 128 KiB Flash save layout and existing Generation III link protocols and DS Pal Park migration. Keep each version's retail cartridge identity. Physical link and Pal Park validation remain pending. See [compatibility notes](docs/compatibility.md).
+The project targets the retail 128 KiB Flash save layout and existing Generation III link protocols and DS Pal Park migration. Keep each version's retail cartridge identity. Physical hardware, mixed retail/Definitive cable and wireless battles, and Pal Park testing remain pending. See [compatibility notes](docs/compatibility.md).
 
 This project builds on the [pret FireRed decompilation](https://github.com/pret/pokefirered). Pokémon belongs to its respective rights holders. This is an unofficial personal project.
