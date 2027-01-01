@@ -23,6 +23,10 @@
 -- "transform-*" cases: the leveler is a Ditto. Turn 1 it uses Transform on the
 -- Chansey, then uses the copied Splash. Jolteon (level 14) uses Water Gun.
 --
+-- The edge.py cases arrive as CFG.edge: the party with its IVs and personality,
+-- both foes and every turn's menu choices. Their snapshots also record each
+-- party member's identity and the Ability, types and personality in battle.
+--
 -- Only setup (new game, party, battle start) calls game functions. Moves and the
 -- switch are chosen from the battle menus and the foes use their own AI controller. Chance
 -- rolls are decided by writing gRngValue as Random() is entered from a named
@@ -42,6 +46,8 @@
 --   transform|battler|target|party index|species|spdef|target spdef
 --   award|battler|party index|exp|N
 --   levelup|battler|party index
+--   ident|tag|slot|species|personality                       (edge cases)
+--   form|tag|battler|species|ability|type1|type2|personality (edge cases)
 --   done|1
 
 local MAILBOX, STUB, PARTY = 0x0203FC00, 0x0203FD00, 0x0203FE00 -- unused top of EWRAM
@@ -57,6 +63,8 @@ local TRAINER_TWINS_ELI_ANNE, TRAINER_SIZE = 484, 0x28
 local TRAINER_MON_SIZE = 16 -- agbcc pads struct TrainerMonNoItemCustomMoves
 local BATTLE_TYPE_LINK = 1 << 1
 local BATTLE_MON_SIZE, PARTY_MON_SIZE = 0x58, 100
+local ABILITY, TYPES, PERSONALITY = 0x20, 0x21, 0x48
+local MON_DATA_HP_IV = 39 -- then Attack, Defense, Speed, Sp. Atk and Sp. Def
 local ATK, STAGES, HP, LEVEL, MAXHP = 0x02, 0x18, 0x28, 0x2A, 0x2C
 local STAGE_SPDEF = 5
 
@@ -78,7 +86,9 @@ local SCENARIOS = {
     ["transform-right"] = {at = 2, level = 10, transform = true},
     ["transform-right-nolevel"] = {at = 2, level = 30, transform = true},
 }
-local scenario = assert(SCENARIOS[CFG.scenario], "unknown scenario")
+local edge = CFG.edge
+local scenario = edge and {at = edge.at, switch = edge.switch} or assert(SCENARIOS[CFG.scenario], "unknown scenario")
+local FOE_SPECIES = edge and edge.foes[2][1] or JOLTEON
 -- The leveler's party slot (index in gPlayerParty).
 local SLOT = scenario.switch and 2 or scenario.at // 2
 local LAST_SLOT = scenario.singles and 0 or scenario.switch and 2 or 1
@@ -116,13 +126,14 @@ local function isCb2(name) return cb2() == S[name] + 1 end
 ---------------------------------------------------------------------------
 local function mon(battler, offset) return S.gBattleMons + BATTLE_MON_SIZE * battler + offset end
 
--- Experience sits in the encrypted growth substruct of the party record.
-local function experience(record)
+-- Species and experience sit in the encrypted growth substruct of the party record.
+local function growthWord(record, offset)
     local personality = emu:read32(record)
     local order = personality % 24
     local growth = order < 6 and 0 or ({1, 1, 2, 3, 2, 3})[order % 6 + 1]
-    return emu:read32(record + 32 + 12 * growth + 4) ~ personality ~ emu:read32(record + 4)
+    return emu:read32(record + 32 + 12 * growth + offset) ~ personality ~ emu:read32(record + 4)
 end
+local function experience(record) return growthWord(record, 4) end
 
 local function snapshot(tag)
     for slot = 0, LAST_SLOT do
@@ -137,6 +148,15 @@ local function snapshot(tag)
         for i = 0, 4 do fields[#fields + 1] = emu:read16(mon(battler, ATK + 2 * i)) end
         for i = 0, 7 do fields[#fields + 1] = emu:read8(mon(battler, STAGES + i)) end
         log("battler", tag, battler, table.unpack(fields))
+    end
+    if not edge then return end
+    for slot = 0, LAST_SLOT do
+        local record = S.gPlayerParty + PARTY_MON_SIZE * slot
+        log("ident", tag, slot, growthWord(record, 0) & 0xFFFF, emu:read32(record))
+    end
+    for _, battler in ipairs({0, 2, 3}) do
+        log("form", tag, battler, emu:read16(mon(battler, 0)), emu:read8(mon(battler, ABILITY)),
+            emu:read8(mon(battler, TYPES)), emu:read8(mon(battler, TYPES + 1)), emu:read32(mon(battler, PERSONALITY)))
     end
 end
 
@@ -224,7 +244,7 @@ local function setBreakpoints()
     local foe = scenario.singles and 1 or 3
     emu:setBreakpoint(function()
         local attacker = emu:read8(S.gBattlerByTurnOrder + emu:read8(S.gCurrentTurnActionNumber))
-        if not battleStarted or attacker ~= foe or emu:read16(mon(foe, 0)) ~= JOLTEON then return end
+        if not battleStarted or attacker ~= foe or emu:read16(mon(foe, 0)) ~= FOE_SPECIES then return end
         hit = {before = emu:read16(mon(scenario.at, HP))}
     end, S.HandleAction_UseMove)
 
@@ -305,6 +325,7 @@ local function patchTrainer()
     if scenario.switch then jolteon = {JOLTEON, 18, WATER_GUN} end
     if scenario.transform then jolteon = {JOLTEON, 14, WATER_GUN} end
     local members = {{CHANSEY, 70, scenario.singles and MEMENTO or SPLASH}, jolteon}
+    if edge then members = edge.foes end
     for i, member in ipairs(members) do
         local at = PARTY + (i - 1) * TRAINER_MON_SIZE
         emu:write16(at, 0)
@@ -324,10 +345,23 @@ local function patchTrainer()
     if scenario.singles then patch(0x18, 0) end
 end
 
-local function startBattle()
-    emu:write32(S.gRngValue, SETUP_SEED) -- same personalities and IVs on every ROM
-    call("FlagSet", FLAG_SYS_POKEMON_GET)
-    call("ZeroPlayerPartyMons")
+-- The edge cases fix every IV and personality, so their stats follow from CFG.
+-- Retail's MON_DATA_IVS reads only the first byte, so each IV is set by itself.
+local function createEdgeParty()
+    for slot, member in ipairs(edge.party) do
+        local record = S.gPlayerParty + (slot - 1) * PARTY_MON_SIZE
+        call("CreateMonWithIVsPersonality", record, member.species, member.level, 0, member.personality)
+        for i = 0, 5 do
+            emu:write8(PARTY, (member.ivs >> (5 * i)) & 31) -- scratch until patchTrainer
+            call("SetMonData", record, MON_DATA_HP_IV + i, PARTY)
+        end
+        call("CalculateMonStats", record)
+        for i, move in ipairs(member.moves) do call("SetMonMoveSlot", record, move, i - 1) end
+    end
+    call("CalculatePlayerPartyCount")
+end
+
+local function createParty()
     local leveler = {HYPNO, scenario.level, {AMNESIA, SPLASH, 0, 0}}
     if scenario.transform then leveler = {DITTO, scenario.level, {TRANSFORM, 0, 0, 0}} end
     local partner = {MACHAMP, 70, {VITAL_THROW, SPLASH, 0, 0}}
@@ -341,6 +375,13 @@ local function startBattle()
             call("SetMonMoveSlot", S.gPlayerParty + (slot - 1) * PARTY_MON_SIZE, move, i - 1)
         end
     end
+end
+
+local function startBattle()
+    emu:write32(S.gRngValue, SETUP_SEED) -- same personalities and IVs on every ROM
+    call("FlagSet", FLAG_SYS_POKEMON_GET)
+    call("ZeroPlayerPartyMons")
+    if edge then createEdgeParty() else createParty() end
     patchTrainer()
     emu:write16(S.gTrainerBattleOpponent_A, TRAINER_TWINS_ELI_ANNE)
     emu:write32(S.gRngValue, BATTLE_SEED)
@@ -446,6 +487,13 @@ end
 local function play()
     local me, partner = scenario.at, 2 - scenario.at
     turnMenu()
+    if edge then
+        for _, choices in ipairs(edge.turns) do
+            turn(choices)
+            turnMenu()
+        end
+        return
+    end
     if scenario.singles then
         turn({[0] = SPLASH_CHOICE})
         turnMenu()

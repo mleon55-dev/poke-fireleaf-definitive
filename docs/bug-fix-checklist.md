@@ -1346,6 +1346,106 @@ The historical evidence below comes from EarthBrown's English FireRed 1.1 builds
   - The changed `run.py` has not had a live mGBA pass.
   - Physical hardware, Game Link Cable, Wireless Adapter and Pal Park testing are still pending.
 
+  **Edge cases (2027-01-01, job R5, reviewed).** No defect found. Test code only: `tests/spdef/edge.py` (new), `run.py`, `replay.py`, `spdef_test.lua` and this entry. No game code changed and no ROM was built. Source `fcc085acda676655a89fa361d1e100f46016a0eb`; the ROMs and ELFs are the shared `e292a9818` pairs listed above (hashes rechecked on the copies used).
+
+  New cases. Each starts a new game with no save file, in a trainer double battle. The party is created by function calls with fixed IVs, personalities and the Calm nature (+Sp. Def, -Attack), the Twins' table entry is patched in the emulator's copy of the ROM, and the foe's target, no critical hit, full damage, accuracy and no added effect are forced. Switch, Transform, Skill Swap, knockout and level up go through the battle menus. `edge.py` works out every record of each log from those inputs, base stats and the game's formulas, so no value is taken from a log. Each snapshot records the party stats and Exp., the battle stats and stages, every party slot's species and personality, and the species, Ability, types and personality of battlers 0, 2 and 3.
+
+  - `combo-*`: a level 50 Snorlax switches to a level 10 Ditto (party slot 2, personality 170), which Transforms into the level 70 Chansey. The partner then knocks Chansey out. Three party members get 1,275 Exp. each. Foe: level 14 Jolteon, Water Gun.
+  - `lv24-right`: a level 24 Hypno gets 1,912 Exp. and reaches 25 (15,736 of 15,625). Foe: level 40 Jolteon, Water Gun.
+  - `lv25-right`: the no-level control. The same Hypno at level 25 ends at 17,537 Exp., 39 short of level 26.
+  - `swap-*`: a level 17 Hypno uses Skill Swap (TM48) on a level 20 Dewgong, reaches 18, then uses it again. Dewgong uses Aurora Beam.
+  - `*-left` is the left-slot control (battler 0).
+
+  "Sp. Def" and "damage" are the leveler's; the damage is the first hit that reads the value held after the level up, with the leveler's own Ability back in the `swap-*` cases. All four ROMs passed every case, and FireRed and LeafGreen gave the same values.
+
+  | Case | Battler, party slot | Level | Party Sp. Def | Battle after level up: retail / Definitive | Damage: retail / Definitive |
+  | --- | --- | --- | --- | --- | --- |
+  | `combo-right` | 2, 2 | 10 to 13 | 18 to 23 | **152 (copy kept)** / 23 | 3 / 10 |
+  | `combo-left` | 0, 2 | 10 to 13 | 18 to 23 | 23 / 23 | 10 / 10 |
+  | `lv24-right` | 2, 1 | 24 to 25 | 73 to 77 | **73 (stale)** / 77 | 20 / 19 |
+  | `lv25-right` | 2, 1 | 25 | 77 | 77 / 77 | 19 / 19 |
+  | `swap-right` | 2, 1 | 17 to 18 | 53 to 56 | **53 (stale)** / 56 | 15 / 13 |
+  | `swap-left` | 0, 0 | 17 to 18 | 53 to 56 | 56 / 56 | 13 / 13 |
+
+  Derivation for the level up cases: Sp. Def is `(2 * 115 + 31) * level / 100 + 5`, then `* 110 / 100` for Calm, rounding down at each step, giving 73 at level 24 and 77 at 25. Water Gun from that Jolteon (Sp. Atk 93) does `40 * 93 * 18 / SpDef / 50 + 2`: 20 against 73 and 19 against 77.
+
+  Combined case, copied stats and Exp.:
+
+  - Transform copied Attack 12, Defense 13, Speed 67, Sp. Atk 54, Sp. Def 152, species Chansey, the Normal type and Natural Cure. HP and level stayed the Ditto's own.
+  - The Ditto's four award records are 1,275, 944, 547 and 78 (what remains before each level, then after the last).
+  - At level 13 the party and Definitive battle stats are 39 max HP, 16 Attack, 18 Defense, 18 Speed, 19 Sp. Atk and 23 Sp. Def. The level up restores those stats; species, Ability and type stay Chansey's. Retail's right-hand battler keeps Sp. Def 152, as in the earlier `transform-right`.
+
+  Skill Swap fields and behaviour:
+
+  - **Fields changed:** only the battle Ability of the user and the target. Hypno goes Insomnia, Thick Fat, Insomnia; Dewgong the reverse. Species, type, stats and Sp. Def do not change, and the level up does not restore the Ability.
+  - **Ability:** Thick Fat halves the Sp. Atk of the Ice attack. The four hits are 15 (before the swap), 7 (Thick Fat), 7 (Thick Fat, after the level up) and then 13 on Definitive or 15 on retail right (swapped back).
+  - **Sp. Def:** the four hits read 53, 53, 56 and 56 on Definitive, and 53 throughout on retail right. With Thick Fat active, 53 and 56 both give 7 damage, so for the third hit the value read shows the difference and the damage does not.
+
+  Runner and completion checks (mGBA 0.11.0, private copy, shared queue, `archive\spdefedge\run-002`):
+
+  - Live: 72/72 passed (the 12 earlier cases and 6 new ones, retail 1.1 and Definitive, both games). The 24 earlier-case logs of each game are byte-identical to `fl4\run-001`'s. This is the live pass that the changed `run.py` lacked. A 14-run FireRed smoke step also passed.
+  - Cut-off controls: 8/8 failed as intended. `level-right` was run with `--timeout 3` and with `--stall 1` on all four ROMs; each failed with `no done|1 marker`, and each Definitive one also reported `stock comparison not run`.
+  - `run-001` is kept as failed. Its 7 Definitive smoke cases passed, but the 6 new retail ones did not get the intended stats: retail's `MON_DATA_IVS` setter reads only the first byte, and the fixture passed all IVs packed. The fixture now sets each IV separately.
+
+  Paired-log loopholes. Edits made alike to the stock and Definitive logs used to leave them agreeing:
+
+  - `run.py` now requires each level's award, level up and level up box in order, checks the party's starting stats and the leveler's stats at each new level against the fixture's own tables (`PINNED`, `LEVELED`), and checks what Transform copied against the values derived from the trainer data.
+  - On the `fl4\run-001` logs, 24 of 35 such edits per game passed both verdicts with the previous `run.py`; now all 35 are rejected by each log's own verdict. They cover the partner's Attack, the Attack and Sp. Def after the level up, the level up record moved ahead of the award, and the copied Attack.
+  - The new cases reject 72/72 edits per game (the same kinds, plus party identity, copied Sp. Def, the Ability reverting at the level up box, Sp. Def moving with a swap and one build's log judged as the other's).
+  - The 48 offline verdicts on `fl4\run-001` and the earlier control counts are unchanged, and all 477 archived files still match their manifest.
+
+  Commands, from this tree:
+
+  ```powershell
+  $q = "C:\Users\Michael\Documents\poke-earthbrown-master\build\earthbrown-regression-queue\archive\spdefedge\run-002"; python -B tests/spdef/edge.py "$q\work-firered" "$q\work-leafgreen"
+  ```
+
+  Live rerun of all 18 cases for FireRed (needs the shared mGBA slot; for LeafGreen change both ROM names and the work folder):
+
+  ```powershell
+  $q = "C:\Users\Michael\Documents\poke-earthbrown-master\build\earthbrown-regression-queue\archive\spdefedge\run-002"; python tests/spdef/run.py --mgba "$q\mgba\mGBA.exe" --workdir build/spdef-test/rerun-firered --stock "$q\roms\pokefirered_rev1" --fixed "$q\roms\pokefireleafdefinitive_firered" --timeout 180 --scenarios level-left level-right nolevel-left nolevel-right singles-level link-right switch-left switch-right switch-right-nolevel transform-left transform-right transform-right-nolevel combo-right combo-left lv24-right lv25-right swap-right swap-left
+  ```
+
+  Fixture limits:
+
+  - The party, the opposing trainer and chance rolls are set by the test, not reached in ordinary play. One nature, no badges, held items, weather or stat stages in the new cases.
+  - The earlier cases' `PINNED` and `LEVELED` numbers were taken from the reviewed `fl4\run-001` logs (their IVs come from the seeded RNG). They catch later edits but are not derived independently; the new cases and the copied stats are.
+  - The foe moves before Transform and Skill Swap in every case; the other order was not run. Role Play was not run.
+  - In `combo-*` the Ditto ends at 2 HP (9 for retail right), so a change to damage or HP there can make it faint.
+  - Only doubles trainer battles. Physical hardware, Game Link Cable, Wireless Adapter and Pal Park testing are still pending.
+
+  **Replay judge fixes (2027-01-01, offline, reviewed).** Two gaps in the judge, both fixed in test code (`edge.py`, `run.py`, `replay.py`). No ROM was built or run, no stub was assembled and mGBA was not launched, so the live results above come from the `run.py` before these fixes; their logs are judged again here.
+
+  - **`--prefix` on the edge cases.** `edge.py` held the pre-fix build to Definitive's values. It now holds every build but `fixed` to retail's, as the earlier cases already did.
+  - **Snapshot order.** The earlier cases' judge placed each snapshot by its first record only, so a later one could drift. Now every record of every snapshot (menu, `switched`, `transformed`, level up box and award) must lie between what the log holds just before that snapshot and just after it. `log_order` in `run.py` lists that order for each case, including `transform-right-nolevel`, where the faster Ditto Transforms before the first attack. In `link-right`, no link flag may fall inside a snapshot.
+
+  Totals, from `fl4\run-001` and `spdefedge\run-002`:
+
+  - Verdicts: 72/72 on R5 (18 per ROM: 6 new and 12 carried-forward cases) and 48/48 on `fl4`.
+  - Existing controls, unchanged: per game, 72/72 edge edits; per game and archive, 35/35 paired edits, 83/83 damaged copies, 288/288 broken logs, 126/126 reordered copies, 4,264/4,264 bad values, 2,132/2,132 range limits, 27,694/27,694 one-off edits, 12/12 wrong stock logs and 7/7 wrong `award2` snapshots.
+  - New `--prefix` controls: 6/6 verdicts per game (`combo-right`, `lv24-right`, `swap-right`) through `run.py --replay --prefix` on scratch copies. **The `prefix` logs are stand-ins; no pre-fix ROM was run for these cases.** The retail log as `prefix` passes; the Definitive log as `prefix` fails first on Sp. Def (19 for 152, 77 for 73, 56 for 53).
+  - New moved-record controls: per game and archive, 642/642 edits rejected in both builds' logs (1,284 verdicts): 380 of level up box and award snapshots and 262 of menu, `switched` and `transformed` snapshots, half forward and half back. Each moves one non-first record just across a boundary with no field changed; the boundaries are read from the unchanged log, not from `log_order`. A forward move fails for that reason alone; one across the last attack fails on the existing last attack rule.
+  - Before the fix (the same controls, previous `run.py` and `edge.py`), in both builds, games and archives: 190/190 forward moves in level up box and award snapshots passed, as did 97/131 forward and 55/131 backward moves in the other snapshots. Backward moves in level up box and award snapshots were already rejected by the level up order check. 0/6 `--prefix` verdicts per game were as intended.
+  - The 792 files of `spdefedge\run-002` and 477 of `fl4\run-001` match the coordinator's `r5-run-002` and `fl4-run-001` SHA-256 manifests after the replays.
+
+  Commands, from this tree:
+
+  ```powershell
+  $a = "C:\Users\Michael\Documents\poke-earthbrown-master\build\earthbrown-regression-queue\archive"; $r5 = "$a\spdefedge\run-002"; $fl4 = "$a\fl4\run-001"
+  $cases = "level-left level-right nolevel-left nolevel-right singles-level link-right switch-left switch-right switch-right-nolevel transform-left transform-right transform-right-nolevel combo-right combo-left lv24-right lv25-right swap-right swap-left" -split " "
+  foreach ($g in "firered", "leafgreen") { python -B tests/spdef/run.py --replay --workdir "$r5\work-$g" --scenarios $cases }
+  foreach ($g in "firered", "leafgreen") { python -B tests/spdef/run.py --replay --workdir "$fl4\work-$g" }
+  python -B tests/spdef/edge.py "$r5\work-firered" "$r5\work-leafgreen"
+  python -B tests/spdef/replay.py "$r5\work-firered" "$r5\work-leafgreen" "$fl4\work-firered" "$fl4\work-leafgreen"
+  ```
+
+  Limits:
+
+  - The stand-ins check which values the judge expects of a pre-fix build, not what such a build does in these cases.
+  - In the earlier cases the order of records within one snapshot is still not checked. The edge cases compare every line in order.
+  - No moved-record copy crosses the `started` or `done` marker; the rule that they are the first and last lines covers that.
+  - Physical hardware, Game Link Cable, Wireless Adapter and Pal Park testing are still pending.
+
 - [x] **Icefall Cave cracked ice** — Review interrupted ice movement and verify navigation after encounters. **Reviewed and closed as not reproduced (2026-12-27).**
 
   Result: no tested sequence left a tile, flag or player position wrong after a wild battle, on FireRed 1.1 or EarthBrown. The investigation produced an emulator regression suite and no game code changes.

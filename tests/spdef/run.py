@@ -27,8 +27,18 @@ attack must come after the Exp. Points, level up and preceding menu records
 ("link-right": after the link flag and preceding menu records) and before the
 menu that follows it. The snapshots must be the case's own, in order, and each
 record must be what the one before it gives after the damage, Exp. Points, level
-up, switch, Transform or stat change in between. Definitive is compared only with
-a stock log that passed.
+up, switch, Transform or stat change in between. Every record of every snapshot
+lies between what the log holds just before that snapshot and just after it
+(log_order); in "link-right" no link flag falls inside one. Definitive is
+compared only with a stock log that passed.
+
+The stats a case starts with and gains are the fixture's own (PINNED and LEVELED
+below), and Exp. Points and level ups must come in the game's order, so a bad
+value cannot be hidden by editing both builds' logs alike.
+
+The edge cases (switch-in with Transform, other starting levels and Skill Swap)
+are in edge.py, which derives their whole logs. Name them with --scenarios; the
+default is the twelve cases above.
 
 --replay judges the logs already in --workdir without starting mGBA. replay.py
 does that and then requires damaged copies of the same logs to fail.
@@ -41,10 +51,13 @@ import shutil
 import subprocess
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
+sys.path.insert(0, str(HERE))
+import edge  # noqa: E402
 # Loaded under its own name: this file is "run" too when replay.py imports it.
 _spec = importlib.util.spec_from_file_location("roamer_run", HERE.parent / "roamer" / "run.py")
 _roamer = importlib.util.module_from_spec(_spec)
@@ -60,7 +73,7 @@ HandleInputChooseAction gRngValue gBattlerByTurnOrder gCurrentTurnActionNumber g
 gMultiUsePlayerCursor gTrainers gTrainerBattleOpponent_A HandleAction_UseMove HandleAction_ActionFinished
 Cmd_damagecalc Cmd_drawlvlupbox Cmd_getexp HandleTurnActionSelectionState PrepareBufferDataTransfer Random
 VBlankIntr VBlankCB_Battle ZeroPlayerPartyMons ScriptGiveMon SetMonMoveSlot FlagSet
-StartTrainerBattle gActiveBattler BtlController_EmitExpUpdate AdjustFriendship HandleAction_Switch
+StartTrainerBattle CreateMonWithIVsPersonality CalculatePlayerPartyCount SetMonData CalculateMonStats gActiveBattler BtlController_EmitExpUpdate AdjustFriendship HandleAction_Switch
 Cmd_switchineffects Cmd_transformdataexecution BtlController_EmitResetActionMoveSelection gPartyMenu
 gTasks CB2_UpdatePartyMenu Task_HandleChooseMonInput Task_HandleSelectionMenuInput""".split()
 
@@ -98,6 +111,141 @@ CASES = {
     "transform-right": (2, 10, 14),
     "transform-right-nolevel": (2, 30, 30),
 }
+
+
+# The fixture's own stats, as CalculateMonStats gives them for the seeded party:
+# level, max HP, Attack, Defense, Speed, Sp. Atk and Sp. Def, by party slot at the
+# start. The seed fixes the IVs, so a change to the setup has to update these.
+_LEADS = {0: (70, 215, 198, 120, 100, 98, 145), 1: (10, 38, 23, 19, 19, 18, 28)}
+_LEFT = {0: (10, 38, 21, 19, 21, 20, 31), 1: (70, 206, 174, 130, 103, 112, 149)}
+_SWITCH = {0: (70, 215, 198, 120, 100, 98, 145), 1: (50, 228, 137, 70, 42, 69, 116)}
+PINNED = {
+    "level-left": _LEFT,
+    "level-right": _LEADS,
+    "link-right": _LEADS,
+    "nolevel-left": {0: (30, 94, 53, 48, 53, 50, 83), 1: (70, 217, 221, 135, 95, 96, 133)},
+    "nolevel-right": {0: _LEADS[0], 1: (30, 96, 59, 47, 49, 47, 74)},
+    "singles-level": {0: _LEFT[0]},
+    "switch-left": {0: (50, 226, 123, 72, 48, 72, 130), 1: (70, 217, 221, 117, 92, 95, 126),
+                    2: (10, 39, 18, 22, 18, 22, 28)},
+    "switch-right": _SWITCH | {2: (10, 39, 18, 22, 18, 22, 28)},
+    "switch-right-nolevel": _SWITCH | {2: (30, 97, 47, 55, 45, 56, 74)},
+    "transform-left": {0: (10, 30, 16, 15, 17, 15, 17), 1: (70, 221, 199, 124, 93, 105, 144)},
+    "transform-right": {0: _LEADS[0], 1: (10, 31, 17, 14, 16, 14, 14)},
+    "transform-right-nolevel": {0: _LEADS[0], 1: (30, 73, 42, 34, 38, 34, 34)},
+}
+# The leveler's max HP, Attack, Defense, Speed, Sp. Atk and Sp. Def at each new level.
+_SOLO = {11: (41, 22, 20, 22, 21, 33), 12: (43, 24, 22, 24, 23, 36), 13: (46, 26, 23, 25, 24, 38),
+         14: (49, 27, 25, 27, 26, 41), 15: (52, 29, 26, 29, 27, 44), 16: (55, 31, 28, 30, 29, 46)}
+_SWITCHED = {11: (42, 19, 23, 19, 23, 30), 12: (44, 21, 25, 21, 25, 32), 13: (47, 23, 26, 22, 27, 34)}
+LEVELED = {
+    "level-left": _SOLO,
+    "level-right": {11: (41, 25, 20, 21, 19, 30), 12: (44, 26, 21, 22, 21, 32),
+                    13: (47, 28, 23, 24, 22, 35), 14: (50, 30, 24, 25, 24, 37)},
+    "singles-level": _SOLO,
+    "switch-left": _SWITCHED,
+    "switch-right": _SWITCHED,
+    "transform-left": {11: (32, 17, 16, 18, 16, 18), 12: (35, 18, 17, 19, 17, 20),
+                       13: (37, 19, 18, 20, 18, 21), 14: (39, 20, 19, 22, 19, 22)},
+    "transform-right": {11: (33, 18, 15, 17, 15, 15), 12: (35, 19, 16, 18, 16, 16),
+                        13: (37, 22, 17, 19, 17, 17), 14: (39, 23, 18, 20, 18, 18)},
+}
+PINNED_STATS = STATS[2:]  # maxHP onwards, in the order above
+# What Transform copies: the level 70 Chansey, derived from the trainer data.
+COPIED = edge.trainer_mons(((CHANSEY, 70, 0),))[0]
+
+
+def pinned_problems(scenario, seen):
+    """Stats against the fixture's own numbers, not against another record or log."""
+    slot = leveler_slot(scenario)
+    problems = []
+
+    def check(where, record, names, wanted):
+        problems.extend(f"{where}: pinned {n} is {want}, the log has {record[n]}"
+                        for n, want in zip(names, wanted) if record[n] != want)
+
+    for member, wanted in PINNED[scenario].items():
+        check(f"menu1 party {member}", seen["party"]["menu1"][member], ("level", *PINNED_STATS), wanted)
+    for tag, records in seen["party"].items():
+        if tag.startswith("lvl"):
+            check(f"{tag} leveler", records[slot], PINNED_STATS, LEVELED[scenario][int(tag[3:])])
+    if scenario.startswith("transform"):
+        at = CASES[scenario][0]
+        names = ("atk", "def", "speed", "spatk", "spdef")
+        check("transformed battler", seen["battler"]["transformed"][at], names, [COPIED[n] for n in names])
+    return problems
+
+
+def order_problems(scenario, seen):
+    """The Exp. Points, level up and level up box, level by level."""
+    _, start, end = CASES[scenario]
+    wanted = [] if scenario == "link-right" else ["award", "award1"]
+    for number, level in enumerate(range(start + 1, end + 1), 2):
+        wanted += ["levelup", f"lvl{level}", "award", f"award{number}"]
+    got = [value if event == "tag" else event for event, value in seen["events"]
+           if event in ("award", "levelup") or event == "tag" and value.startswith(("award", "lvl"))]
+    if got == wanted:
+        return []
+    return [f"the experience award and level up order is {', '.join(got)}, wanted {', '.join(wanted)}"]
+
+
+def log_order(scenario):
+    """The events and snapshots of a case's log in order, each as (record kind, or
+    None for a snapshot, and its name). "link-right" also logs link flags, which
+    are not listed."""
+    _, start, end = CASES[scenario]
+    awards = []
+    if scenario != "link-right":
+        for number, level in enumerate(range(start, end + 1), 1):
+            if number > 1:
+                awards += [("levelup", f"the level up to {level}"), (None, f"lvl{level}")]
+            awards += [("award", f"experience award {number}"), (None, f"award{number}")]
+
+    def menu(number):
+        return None, f"menu{number}"
+
+    def attack(number):
+        return "hit", f"attack {number}"
+
+    if scenario == "singles-level":
+        body = [menu(1), *awards, menu(2), attack(1), menu(3)]
+    else:
+        if scenario.startswith("switch"):
+            opening = [("picked", "the party menu pick"), ("switch", "the switch"), (None, "switched"), attack(1)]
+        elif scenario.startswith("transform"):
+            opening = [("transform", "Transform"), (None, "transformed")]
+            # The level 30 Ditto outspeeds the level 14 Jolteon; the level 10 one does not.
+            opening.insert(2 if scenario == "transform-right-nolevel" else 0, attack(1))
+        else:
+            opening = [attack(1)]
+        body = [menu(1), *opening, menu(2), attack(2), *awards, menu(3), attack(3), menu(4)]
+    return [("started", "the start"), *body, ("done", "the end")]
+
+
+def boundary_problems(scenario, seen):
+    """Every record of every snapshot, not only its first, comes after what the log
+    holds just before that snapshot and before what it holds just after."""
+    order = log_order(scenario)
+    wanted = Counter(kind for kind, _ in order if kind)
+    if any(len(seen["at"].get(kind, [])) != count for kind, count in wanted.items()):
+        return []  # a missing or extra event record is reported by itself
+    spots, used = [], Counter()  # (is a snapshot, name, first line, last line)
+    for kind, name in order:
+        if kind:
+            line = seen["at"][kind][used[kind]]
+            used[kind] += 1
+            spots.append((False, name, line, line))
+        else:
+            spots.append((True, name, seen["first"][name], seen["last"][name]))
+    problems = []
+    for (held, name, _, last), (next_held, following, first, _) in zip(spots, spots[1:]):
+        if (held or next_held) and last > first:
+            problems.append(f"a record of {name} comes after {following}" if held
+                            else f"a record of {following} comes before {name}")
+    flags = seen["at"].get("linkflag", [])
+    problems += [f"a link flag falls between the records of {name}" for held, name, first, last in spots
+                 if held and any(first < n < last for n in flags)]
+    return problems
 
 
 def symbols(args, rom):
@@ -164,7 +312,15 @@ def bad_field(value, low, high):
     return f"{reason} field {shown}"
 
 
-def check_log(text):
+# The edge cases log two more record kinds: identity and Ability, one per tag.
+EDGE_RANGES = RANGES | {
+    "ident": (MEMBER, HALF, WORD),
+    "form": (BATTLER, HALF, BYTE, BYTE, BYTE, WORD),
+}
+TAGGED = ("party", "battler", "ident", "form")
+
+
+def check_log(text, ranges=RANGES):
     """Completion markers and record format. Returns what is wrong, script errors first."""
     lines = text.splitlines()
     errors, problems, first_at = [], [], {}
@@ -180,15 +336,15 @@ def check_log(text):
         if kind == "error":
             errors.append(f"script error at {where}")
             continue
-        if kind not in RANGES:
+        if kind not in ranges:
             problems.append(f"unknown record at {where}")
             continue
-        tagged = kind in ("party", "battler")
+        tagged = kind in TAGGED
         values = fields[tagged:]
-        if len(values) != len(RANGES[kind]):
-            problems.append(f"{kind} record has {len(fields)} fields, wanted {len(RANGES[kind]) + tagged} at {where}")
+        if len(values) != len(ranges[kind]):
+            problems.append(f"{kind} record has {len(fields)} fields, wanted {len(ranges[kind]) + tagged} at {where}")
             continue
-        wrong = next(filter(None, (bad_field(v, *limits) for v, limits in zip(values, RANGES[kind]))), None)
+        wrong = next(filter(None, (bad_field(v, *limits) for v, limits in zip(values, ranges[kind]))), None)
         if wrong:
             problems.append(f"{wrong} in {kind} record at {where}")
         elif tagged:
@@ -209,8 +365,10 @@ def check_log(text):
 
 
 def parse_text(text):
-    # "first" and "last" are the lines holding each record kind, or each snapshot tag.
-    result = {"party": {}, "battler": {}, "hits": [], "linkflag": [], "events": [], "first": {}, "last": {}}
+    # "first" and "last" are the lines holding each record kind, or each snapshot tag;
+    # "at" holds the line of every record that is not part of a snapshot.
+    result = {"party": {}, "battler": {}, "hits": [], "linkflag": [], "events": [], "first": {}, "last": {},
+              "at": {}}
     for number, line in enumerate(text.splitlines()):
         kind, *fields = line.split("|")
         name = fields[0] if kind in ("party", "battler") else kind
@@ -220,6 +378,8 @@ def parse_text(text):
             result["events"].append(("tag", fields[0]))
         if kind in EVENTS:
             result["events"].append((kind, tuple(int(v) for v in fields)))
+        if kind not in ("party", "battler"):
+            result["at"].setdefault(kind, []).append(number)
         if kind == "party":
             values = [int(v) for v in fields[2:]]
             record = dict(zip(("level", "exp", *STATS[1:]), values))
@@ -294,17 +454,7 @@ def last_attack_order(scenario, seen):
 
 def snapshot_tags(scenario):
     """The snapshots spdef_test.lua takes in a case, in order."""
-    _, start, end = CASES[scenario]
-    awards = []
-    if scenario != "link-right":
-        awards = ["award1"]
-        for number, level in enumerate(range(start + 1, end + 1), 2):
-            awards += [f"lvl{level}", f"award{number}"]
-    if scenario == "singles-level":
-        return ["menu1", *awards, "menu2", "menu3"]
-    moved = [tag for name, tag in (("switch", "switched"), ("transform", "transformed"))
-             if scenario.startswith(name)]
-    return ["menu1", *moved, "menu2", *awards, "menu3", "menu4"]
+    return [name for kind, name in log_order(scenario) if kind is None]
 
 
 def judge_snapshots(kind, scenario, seen):
@@ -414,7 +564,8 @@ def judge_snapshots(kind, scenario, seen):
         state = actual
     if len(wrong) > 6:
         wrong[6:] = [f"and {len(wrong) - 6} more snapshot fields"]
-    return problems + wrong
+    return (problems + order_problems(scenario, seen) + boundary_problems(scenario, seen)
+            + pinned_problems(scenario, seen) + wrong)
 
 
 def judge(kind, scenario, seen):
@@ -784,18 +935,22 @@ def assess(label, scenario, text, stock, source):
     if text is None:
         problems = [f"no log at {source}"]
     else:
-        problems = check_log(text)
+        problems = check_log(text, EDGE_RANGES if scenario in edge.CASES else RANGES)
         if problems:
             if len(problems) > 5:
                 problems[5:] = [f"and {len(problems) - 5} more"]
             problems[-1] += f" (see {source})"
+        elif scenario in edge.CASES:
+            # The whole log is derived from the fixture: no stock log is needed.
+            problems, detail = edge.judge(label, scenario, text)
+            return problems, detail, None
         else:
             try:
                 seen = parse_text(text)
                 problems, detail = judge(label, scenario, seen)
             except UNUSABLE as error:
                 seen, problems = None, [f"record missing or unusable: {error!r} (see {source})"]
-    if label != "stock":
+    if label != "stock" and scenario not in edge.CASES:
         if stock is None:
             problems.append("stock comparison not run: there is no usable stock log for this case")
         elif seen and detail:
@@ -818,7 +973,8 @@ def run(args, work, label, rom, scenario, stub, syms, stock):
     log, script = folder / "run.log", work / "autorun.lua"
     table = ",".join(f"{k}={v}" for k, v in sym.items())
     pair = lambda name: "{%d,%d}" % function_range(functions, sym[name])
-    cfg = (f"local CFG = {{scenario='{scenario}', log=[[{log}]], dir=[[{folder.as_posix()}]], "
+    fixture = f"edge={edge.lua(scenario)}, " if scenario in edge.CASES else ""
+    cfg = (f"local CFG = {{scenario='{scenario}', {fixture}log=[[{log}]], dir=[[{folder.as_posix()}]], "
            f"stub={{{','.join(map(str, stub))}}}, sym={{{table}}}, inverse={INVERSE}, "
            f"vblank={{{pair('VBlankIntr')},{pair('VBlankCB_Battle')}}}, "
            f"getexp={pair('Cmd_getexp')}, transform={pair('Cmd_transformdataexecution')}, "
@@ -864,7 +1020,7 @@ def main():
     parser.add_argument("--stock", default="pokefirered_rev1")
     parser.add_argument("--fixed", default="pokefireleafdefinitive_firered")
     parser.add_argument("--prefix", help="pre-fix Definitive, path without extension")
-    parser.add_argument("--scenarios", nargs="+", default=list(CASES), choices=list(CASES))
+    parser.add_argument("--scenarios", nargs="+", default=list(CASES), choices=[*CASES, *edge.CASES])
     parser.add_argument("--timeout", type=int, default=300, help="seconds per mGBA run")
     parser.add_argument("--stall", type=int, default=120, help="stop mGBA after this many seconds with no new log line")
     parser.add_argument("--replay", action="store_true", help="judge the logs in --workdir; no mGBA")

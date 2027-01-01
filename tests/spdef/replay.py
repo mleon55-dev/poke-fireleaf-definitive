@@ -45,6 +45,22 @@ Each stock log with the leveler's Special Defense one too low after the level up
 and each with it one too low in the "award2" snapshot alone (well formed, but
 wrong), must fail and leave Definitive's comparison not run.
 
+Coordinated edits, made alike to a case's stock and Definitive logs, so that the
+two still agree. Each log's own verdict must reject its copy:
+  attack-after-level, spdef-after-level
+              the leveler's new stat is one higher everywhere after the level up
+  partner-attack
+              the partner's Attack is one higher in every record
+  levelup-first
+              the first level up record is moved ahead of the first award
+  copied-attack
+              the Attack that Transform copied is one higher wherever it is held
+
+Moved records, also made alike to both logs with no field changed: each non-first
+record of each snapshot is moved just past the line that follows the snapshot
+("-forward", which must fail for that reason alone) and just ahead of the line
+before it ("-back"), unless that line is the started or done marker.
+
 Last, the broken edits, the wrong stock logs and oversized values are spread over
 scratch copies of each WORKDIR (under the system temporary folder) and run.py
 --replay must report every case, exit nonzero, fail only the damaged ones and the
@@ -58,6 +74,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import edge  # noqa: E402
 import run  # noqa: E402
 
 SPDEF_FIELD = 11  # battler|tag|battler|partyIndex|level|hp|maxHP|atk|def|speed|spatk|spdef|...
@@ -142,6 +159,132 @@ def controls(label, scenario, text):
         out.append(("as-other", text, "stock" if label == "fixed" else "fixed",
                     ["battle Special Defense is", "behind the party record"]))
     return out
+
+
+def coordinated(scenario, text):
+    """(name, damaged text, words of the rejection). The same edit suits both builds."""
+    at, start, end = run.CASES[scenario]
+    slot = run.leveler_slot(scenario)
+    out = []
+    if scenario != "singles-level":
+        partner = edge.rewrite(text, lambda f: f[0] == "party" and int(f[2]) == 1 - at // 2, 7, lambda v: v + 1)
+        partner = edge.rewrite(partner, lambda f: f[0] == "battler" and int(f[2]) == 2 - at, 7, lambda v: v + 1)
+        out.append(("partner-attack", partner, "pinned atk"))
+    if end > start:
+        match = edge.after_level_up(text, slot, at)
+        out.append(("attack-after-level", edge.rewrite(text, match, 7, lambda v: v + 1), "pinned atk"))
+        # Stock's battle value is stale in the right-hand cases: edit it only where it is the party's.
+        seen = run.parse_text(text)
+        new = seen["party"][f"lvl{end}"][slot]["spdef"]
+        damaged = edge.rewrite(text, lambda f: match(f) and (f[0] == "party" or int(f[SPDEF_FIELD]) == new),
+                               11, lambda v: v + 1)
+        out.append(("spdef-after-level", damaged, "pinned spdef"))
+        out.append(("levelup-first", edge.move_line(text, "levelup|", "award|"), "level up order"))
+    if scenario.startswith("transform"):
+        copied = run.COPIED["atk"]
+        damaged = edge.rewrite(text, lambda f: f[0] == "battler" and int(f[2]) == at
+                               and int(f[FIRST_STAT_FIELD]) == copied, FIRST_STAT_FIELD, lambda v: v + 1)
+        out.append(("copied-attack", damaged, "pinned atk"))
+    return out
+
+
+def coordinated_controls(work):
+    """Returns (failures, caught, total)."""
+    failures, caught, total = [], 0, 0
+    for scenario in run.CASES:
+        texts = {label: (work / f"{label}-{scenario}" / "run.log").read_text() for label in ("stock", "fixed")}
+        copies = {label: coordinated(scenario, text) for label, text in texts.items()}
+        for (name, stock, words), (_, fixed, _) in zip(copies["stock"], copies["fixed"]):
+            game = run.game_of(work / f"stock-{scenario}", work.name)
+            reports, good = [], True
+            for label, damaged in (("stock", stock), ("fixed", fixed)):
+                rejected = run.assess(label, scenario, damaged, None, "damaged copy")[0]
+                found = [p for p in rejected if words in p]
+                good &= damaged != texts[label] and not run.check_log(damaged) and bool(found)
+                reports.append(f"{label}: {found[0] if found else rejected}")
+            total += 1
+            caught += good
+            if not good:
+                failures.append(f"{game} {scenario} {name}: {reports}")
+            print(f"coordinated {game} {scenario} {name} {'CAUGHT' if good else 'MISSED'}: {'; '.join(reports)}")
+    return failures, caught, total
+
+
+def straddling(scenario, text):
+    """(name, copy with one non-first record of a snapshot moved just across one of
+    its boundaries, words of the rejection, whether that must be the only problem).
+    No field changes. The boundaries and their names are read from the unchanged
+    log: the lines just before and after the snapshot. A record moved forward is
+    still not the first of its snapshot; one moved back becomes the first, which
+    the order checks may report too. A boundary that is the started or done marker
+    is left to the marker rule."""
+    _, start, _ = run.CASES[scenario]
+    lines = text.splitlines(True)
+    kinds = [line.split("|")[0] for line in lines]
+    tags = [line.split("|")[1] if kind in ("party", "battler") else None for line, kind in zip(lines, kinds)]
+    last_attack = max(i for i, kind in enumerate(kinds) if kind == "hit")
+
+    def named(i):
+        kind, count = kinds[i], kinds[:i + 1].count(kinds[i])
+        return {"hit": f"attack {count}", "award": f"experience award {count}",
+                "levelup": f"the level up to {start + count}", "picked": "the party menu pick",
+                "switch": "the switch", "transform": "Transform"}[kind]
+
+    def words(tag, i, forward):
+        if i == last_attack:
+            return f"the last attack does not {'follow' if forward else 'precede'}: {tag}"
+        if kinds[i] == "linkflag":
+            return f"a link flag falls between the records of {tag}"
+        if tags[i]:
+            return f"a record of {tag} comes after {tags[i]}" if forward else f"a record of {tags[i]} comes after {tag}"
+        return f"a record of {tag} comes after {named(i)}" if forward else f"a record of {tag} comes before {named(i)}"
+
+    out = []
+    for tag in dict.fromkeys(filter(None, tags)):
+        records = [i for i, found in enumerate(tags) if found == tag]
+        assert records == list(range(records[0], records[-1] + 1)), (scenario, tag)
+        before, after = records[0] - 1, records[-1] + 1
+        for i in records[1:]:
+            name = "-".join(lines[i].split("|")[:3])
+            if kinds[after] != "done":
+                moved = lines[:i] + lines[i + 1:after + 1] + [lines[i]] + lines[after + 1:]
+                out.append((f"{name}-forward", "".join(moved), words(tag, after, True), True))
+            if kinds[before] != "started":
+                moved = lines[:before] + [lines[i]] + lines[before:i] + lines[i + 1:]
+                out.append((f"{name}-back", "".join(moved), words(tag, before, False), False))
+    return out
+
+
+def boundary_controls(work):
+    """The same move in a case's stock and Definitive logs; each log's own verdict
+    must reject its copy. Returns (failures, caught, total, and of those the moved
+    award and level up box records)."""
+    failures, caught, total, levels, levels_total = [], 0, 0, 0, 0
+    for scenario in run.CASES:
+        game = run.game_of(work / f"stock-{scenario}", work.name)
+        texts = {label: (work / f"{label}-{scenario}" / "run.log").read_text() for label in ("stock", "fixed")}
+        copies = {label: straddling(scenario, text) for label, text in texts.items()}
+        here = 0
+        for (name, stock, words, alone), (other, fixed, _, _) in zip(copies["stock"], copies["fixed"], strict=True):
+            assert name == other, (scenario, name, other)
+            reports, good = [], True
+            for label, damaged in (("stock", stock), ("fixed", fixed)):
+                rejected = [p for p in run.assess(label, scenario, damaged, None, "moved record")[0] if p != NOT_RUN]
+                found = rejected == [words] if alone else words in rejected
+                moved_only = damaged != texts[label] and sorted(damaged.splitlines()) == sorted(texts[label].splitlines())
+                good &= found and moved_only and not run.check_log(damaged)
+                reports.append(f"{label}: {'; '.join(rejected) or 'PASS'}")
+            total += 1
+            caught += good
+            here += good
+            if name.split("-")[1].startswith(("award", "lvl")):
+                levels_total += 1
+                levels += good
+            if not good:
+                failures.append(f"{game} {scenario} {name}: {reports}")
+                print(f"boundary {game} {scenario} {name} MISSED (wanted {words!r}): {'; '.join(reports)}")
+        print(f"boundary {game} {scenario} {here}/{len(copies['stock'])} moved records rejected in both builds' logs")
+    return failures, caught, total, levels, levels_total
 
 
 def broken(scenario, text):
@@ -454,7 +597,12 @@ def replay(work):
                 print(f"one-off {case} MISSED: {miss}")
             print(f"one-off {case} {one}/{one_total} copies rejected")
     isolated, as_expected, verdicts, others = [], 0, 0, []
+    together, moved = (0, 0), (0, 0, 0, 0)
     if replayed == 2 * len(run.CASES):
+        found, *together = coordinated_controls(work)
+        failures += found
+        found, *moved = boundary_controls(work)
+        failures += found
         for scenario, (_, start, end) in run.CASES.items():
             game = run.game_of(work / f"stock-{scenario}", work.name)
             # The chain of snapshots also reports the field, and counts those past the first few.
@@ -488,6 +636,10 @@ def replay(work):
     print(f"{work.name}: {counts['wrong']}/{counts['wrong_total']} wrong stock logs and "
           f"{counts['award']}/{counts['award_total']} wrong award2 snapshots failed with the comparison not run")
     print(f"{work.name}: verdicts as expected beside damaged logs: {', '.join(others) or 'not run'}")
+    print(f"{work.name}: {together[0]}/{together[1]} coordinated edits to both logs rejected by each log's own verdict")
+    print(f"{work.name}: {moved[0]}/{moved[1]} records moved across a snapshot boundary in both logs rejected "
+          f"by each log's own verdict ({moved[2]}/{moved[3]} of award and level up box snapshots, "
+          f"{moved[0] - moved[2]}/{moved[1] - moved[3]} of menu, switched and transformed)")
     return failures + isolated
 
 
