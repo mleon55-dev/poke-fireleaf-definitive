@@ -1210,6 +1210,153 @@ The historical evidence below comes from EarthBrown's English FireRed 1.1 builds
 
   Independent Codex review verified the three changed operand bytes and stock FireRed 1.1's checksum. All 30 fresh mGBA runs passed on the matched ROMs, including both type reads, evasion, doubles target selection and the Haunter battle. The saved stock and pre-fix logs each passed all 25 checks. The deliberate negative run had replaced three fixed-case logs with pre-fix results that correctly failed the fixed expectations. Fresh runs of those three cases on the recorded fixed build passed, alongside its 22 verified archived cases. The assembler's `EARTHBROWN` symbol is required for this fix.
 
+  **FireLeaf Definitive: doubles and special trainer formats (2026-12-31, reviewed by Codex on 2027-01-01).** FireLeaf gates this fix and the three AI fixes below with `FIRELEAF_DEFINITIVE`; the text above describes the EarthBrown build. Retail 1.1 and Definitive met their expectations in FireRed and LeafGreen. No new defect was found and no gameplay code changed. This entry holds the setup, hashes, commands and evidence paths for all four follow-ups.
+
+  `BattleAI_SetupAIData` replaces the trainer's AI flags with 7 (`CHECK_BAD_MOVE`, `TRY_TO_FAINT`, `CHECK_VIABILITY`) in Trainer Tower, e-Reader and Battle Tower battles. Battle type flags below are as the AI saw them, without the link-master bit `0x4`.
+
+  | Setup (session names) | How the battle starts | Type / AI flags | What it shows |
+  | --- | --- | --- | --- |
+  | Trainer Tower singles and doubles (`tower-single`, `tower-double`) | Lobby route to 1F: attendant, mode menu, stairs, floor trigger | `0x80008`, `0x80009` / 7 | Mode entered; each row's battle state written |
+  | Trainer Tower real turns (`turns-tower-single`, `turns-tower-double`) | Same route; the player really uses Protect and switches | `0x80008`, `0x80009` / 7 | Mode entered; only the AI's Pokémon written |
+  | Battle Tower flag (`flag-battletower`) | Ordinary trainer with `BATTLE_TYPE_BATTLE_TOWER` added | `0x108` / 7 | Flags only, not mode entry: no map script calls `StartSpecialBattle` with 0, its Battle Tower case |
+  | Ordinary double, trainer 484 (`ordinary-double`) | Ordinary trainer with AI flags 7 | `0x9` / 7 | Doubles, not a special format |
+  | Control (`control-noflags`) | Ordinary trainer with AI flags 0 | `0x8` / 0 | No rule scores anything |
+
+  e-Reader battles were not set up. By source they take the same branch of `BattleAI_SetupAIData` as the two Towers; only that shared branch was exercised.
+
+  **Method** (mGBA 0.11.0, private portable copy). Each session starts a new game with no save file and gives the party through debugger calls. Tower sessions are warped to the lobby by a debugger call, then walk and answer with button input. The other three setups patch a trainer's table entry in the emulator's copy of the ROM and call `StartTrainerBattle`. Fixture rows reload one savestate taken after send-out and write their state as `BattleAI_SetupAIData` is entered. Controlled rolls: the doubles target, the species guess for a two-Ability target, `if_random_less_than` (255 unless the row says otherwise) and the tie-break (first best move). The other move is Splash, which no rule scores. Every verdict checks the flags, the AI and target battlers, the branch that changed the score, the operands read, the move scores and the move chosen.
+
+  **Foresight results**, identical in Trainer Tower and under the Battle Tower flag (singles), and in Trainer Tower and the ordinary double (doubles). Singles: AI battler 1 against player battler 0.
+
+  | State written | Retail 1.1 | Definitive |
+  | --- | --- | --- |
+  | none; target evasion 8 | 98 | 98 |
+  | target Ghost (either type) or evasion 9 | 98 | 102, chosen |
+  | target Ghost, low roll | 98 | 100, chosen |
+  | AI user Ghost or evasion 9 | 102, chosen | 98 |
+  | target identified Ghost | 88 | 92 |
+
+  In doubles (AI battlers 1 and 3, both aimed at battler 0 or both at battler 2), Definitive scored 102 only when the Ghost type or evasion 9 belonged to the battler aimed at. Retail scored 102 only for an AI battler that was itself a Ghost.
+
+  | Verdicts per ROM, both games alike | Live | Edited logs that failed | Failed with the other build's expectations |
+  | --- | --- | --- | --- |
+  | Foresight, retail 1.1 / Definitive | 33/33 | 752/752 / 748/748 | 32/32 |
+  | All families and entry checks, retail 1.1 | 183/183 | 3779/3779 | 139/139 |
+  | All families and entry checks, Definitive | 183/183 | 3665/3665 | 139/139 |
+
+  Foresight's 33 are 9 Trainer Tower singles, 7 Tower doubles, 7 ordinary double, 9 Battle Tower flag and 1 control. Across the four ROMs: 732/732 live, 14888/14888 edited logs failed and 556/556 failed against the other build. Rows where both builds expect the same observations are left out of the last check. The edits change the flags, actor, target, score, operand or entry evidence, or remove a record.
+
+  Built from `e292a98189f3f8da873d5d014653374d1073476a`; every image is 16,777,216 bytes.
+
+  | ROM | SHA-1 |
+  | --- | --- |
+  | FireRed 1.1 | `dd5945db9b930750cb39d00c84da8571feebf417` |
+  | FireRed Definitive | `191b37030d2f436337865d1fbb7f9cb291425498` |
+  | LeafGreen 1.1 | `7862c67bdecbe21d1d69ce082ce34327e1c6ed5e` |
+  | LeafGreen Definitive | `2cdba92f773c7d051a46b1f738b365c2a300d404` |
+
+  Commands (PowerShell, MSYS2 in `C:\msys64`); `--romdir` holds the four `.gba` and `.elf` pairs:
+
+  ```powershell
+  rtk proxy python tests/aiformats/run.py --romdir <folder>
+  rtk proxy python tests/aiformats/replay.py --workdir build/ai-formats/runs
+  ```
+
+  To replay one archived folder, pass it as `--workdir`, with `--roms` and `--sessions` naming what the table below lists for it. Every requested ROM and session must be there, so a folder that holds only part of a run needs both options.
+
+  **Strict replay (2026-12-31, reviewed by Codex on 2027-01-01).** The replay now refuses a missing ROM record, ROM, ELF or session log, a duplicate request and an empty selection. Each log must have one `started|1` as its first line, one `done|1` as its last and no `error`. The row and route records must match the expected list and order. A Tower session also checks the challenge ID, floor map, arrival and trigger coordinates and the `DoTrainerTowerBattle` entry. A malformed record fails its own session or row, with the line number.
+
+  `tests/aiformats/fl7-archive.json` records which archived folder supplies each ROM and session. With it, the unchanged raw logs gave 183/183 verdicts per ROM (732/732), 14888/14888 edited logs failed and 556/556 failed against the other build. 86 new controls (43 per game) on temporary copies of the logs passed: each damaged selection or log was refused or failed at the expected place, and unchanged or partial selections passed. Asking the FireRed-only `run-002\work-fire` for LeafGreen exits 1 and names both missing ROMs. The 163, 132 and 268 raw files of the three run folders still match the coordinator's SHA-256 manifests.
+
+  ```powershell
+  $archive = "C:\Users\Michael\Documents\poke-earthbrown-master\build\earthbrown-regression-queue\archive\fl7"
+  rtk proxy python -B tests/aiformats/replay.py --manifest tests/aiformats/fl7-archive.json --archive $archive
+  rtk proxy python -B tests/aiformats/controls.py --archive $archive
+  rtk proxy python -B tests/aiformats/test_floors.py --archive $archive
+  ```
+
+  **One record per decision in the rule rows (2027-01-01, reviewed by Codex on 2027-01-01).** The four families' rows (`run.py`, used by this replay and by the Tower one) kept `mon` records by (deciding battler, battler) and `history` records by (deciding battler, player slot), so a second record replaced the first. A conflicting copy ahead of the real one passed every time. At each AI decision a row now needs exactly one `mon` record for every battler on the field and one `history` record for each of the deciding battler's slots 0 and 1, and neither kind may come before the first decision. A missing, duplicated or unexpected record fails the row, naming the row and the decision, and is not reported again as a state, history or HP mismatch. Only the harness changed.
+
+  The replay above gave the same 732/732, 14888/14888 and 556/556, and the 86 controls passed. `replay.py` also removes, repeats, conflicts, relabels and moves these records in every row, and requires exactly the intended reason. These are counted apart from the edits above:
+
+  | Per ROM, both games alike | `mon` edits failed | `history` edits failed |
+  | --- | --- | --- |
+  | Retail 1.1 | 5060/5060 | 3296/3296 |
+  | Definitive | 5060/5060 | 3296/3296 |
+  | All four ROMs | 20240/20240 | 13184/13184 |
+
+  The superseded folders below give the same 0/188 and 12/20 as before. Outputs are in the worktree's ignored `build\ai-formats\offline\choice-check\`.
+
+  The superseded sessions stay in their folders and fail the strict replay. The four FireRed Tower sessions in `run-001\work` give 0/188, and the real-turn sessions in `run-002\work-fire` give 12/20. The outputs are in the worktree's ignored `build\ai-formats\offline\`.
+
+  Evidence is under `C:\Users\Michael\Documents\poke-earthbrown-master\build\earthbrown-regression-queue\archive\`. The ROM and ELF pairs are in `fireleaf-shared\e292a9818\roms\`. In `fl7\`: `cases-and-expectations.txt` (every row's inputs and expected score changes), `totals.txt` (totals by ROM, mode and family), `replay-final.txt`, and the run folders with raw logs and screenshots:
+
+  | Folder | Verdicts used from it |
+  | --- | --- |
+  | `run-001\work` | FireRed `ordinary-double`, `flag-battletower`, `control-noflags` |
+  | `run-002\work-fire` | FireRed `tower-single`, `tower-double` |
+  | `run-003\work-fire`, `run-003\work-leaf` | FireRed real turns; all LeafGreen |
+
+  Two harness errors are kept in those folders. In `run-001` the four Tower sessions never took the lobby stairs, so no AI decision was reached. In `run-002` the first turn of each real-turn session was written during battle setup, before the parties loaded, so the Tower's own Pokémon overwrote it. Both were fixed in the harness without changing an expected result, and the final replay judges every log used with the final harness.
+
+  **Trainer Tower Knockout, Mixed and upper floors (2026-12-31, reviewed by Codex on 2027-01-01).** `tests/aiformats/floors.py` passed 236/236 verdicts on each of the four ROMs (944/944), in queued job `run-005`. Both challenges were entered through the lobby and each later floor was reached by walking the stairs; no floor was seeded.
+
+  | Floor | Challenge: Knockout | Challenge: Mixed |
+  | --- | --- | --- |
+  | 1F | knockout: Jordy\*, Ernest, Gabriel | single: Allyson\* |
+  | 2F | knockout: Mike\*, Rebecca, Nicolas | single: Lorenzo |
+  | 3F | not run | single: Owen |
+  | 4F | not run | double: Geb & Megan\* |
+  | 5F | not run | double: Kat & Kipp |
+  | 6F | not run | knockout: Chelsea\*, Trenton, Albert |
+
+  \* The four families' rows also ran against this trainer, from a savestate taken before the AI's first decision (42 rows in a singles battle, 30 in doubles).
+
+  For every trainer the verdicts check the selected challenge, floors cleared, floor layout, battle type flags, trainer name and class, and the Tower's own party (read before any row writes), all against expectations read from the source. The Double flag followed the floor's format: `0x80009` on Mixed 4F and 5F, `0x80008` everywhere else, with AI flags 7. Every battle was won and every floor's clear count advanced. Each trainer also has one decision with nothing written or forced. It checks the flags, actor, target and the AI's Pokémon and moves, and that the move chosen had the top score; it does not check the score values. Six of these 14 decisions differ between retail 1.1 and Definitive (the same six in both games), and the difference is not attributed to a cause.
+
+  Three things are injected: the opposing active Pokémon's HP is set to 1 before each player choice, the game's `HealPlayerParty` is called before each floor, and the rows write battle state and force the four random rolls. Singles rows also faint the AI's benched Pokémon. 192/192 edited-log controls passed, including wrong challenge or floor, wrong trainer or format and missing progression evidence. The same job reran `control-noflags` and `turns-tower-single` with the changed harness: 44/44, with 704/704 edited logs and 16/16 other-build checks failing as required.
+
+  ```powershell
+  $run = "C:\Users\Michael\Documents\poke-earthbrown-master\build\earthbrown-regression-queue\archive\fl7\run-005\work"
+  rtk proxy python -B tests/aiformats/floors.py --replay --workdir $run
+  rtk proxy python -B tests/aiformats/floors.py --controls --workdir $run
+  ```
+
+  A live run takes `--romdir <folder>` in place of `--replay`, and needs the shared mGBA slot. In `fl7\`: `run-005.plan.json`, `run-005.matrix.txt`, `run-005.totals.txt`, `run-005.sha256.json` and the `run-005\` logs and screenshots.
+
+  `run-004` failed and is kept: knockout passed, and the Mixed sessions failed on two harness faults. The walk to the stairs treated the double trainers' starting tiles as walls after they had moved. The Tower does not heal between floors, so the lead fainted and the 4F party order no longer matched the rows' assumption. No expected result changed.
+
+  **One `chosen` and one `mon` record per battler (2027-01-01, reviewed by Codex on 2027-01-01).** The unforced decision rows kept both kinds by battler, so a second record replaced the first, and a duplicated record could still pass. Each of those rows now needs:
+
+  - exactly one `chosen` record for every expected AI battler: battler 1 in singles and Knockout, battlers 1 and 3 in doubles;
+  - at each AI decision, exactly one `mon` record (the scoring inputs) for every battler on the field: 0 and 1, or 0 to 3 in doubles. None may come before the first decision.
+
+  A missing, duplicated (identical or conflicting, in either order) or unexpected record fails the row, naming the row and battler, and for `mon` the decision. The flag, roster, target and score checks are unchanged, and a move tied for the best score is still accepted. Only the harness changed; the checks below read the archived logs, with no ROM build and no mGBA run.
+
+  The two commands above are unchanged. `--replay` again gave 236/236 per ROM (944/944). `--controls` now also alters these records, and the rule rows' `mon` and `history` records (see **Foresight AI**), and exits 0 only if every group passes:
+
+  | Tower controls | FireRed 1.1 | FireRed Definitive | LeafGreen 1.1 | LeafGreen Definitive | Total |
+  | --- | --- | --- | --- | --- | --- |
+  | Earlier edited logs, failed as required | 48/48 | 48/48 | 48/48 | 48/48 | 192/192 |
+  | Altered `chosen` records, rejected for the intended reason | 96/96 | 96/96 | 96/96 | 96/96 | 384/384 |
+  | Altered `mon` records, rejected for the intended reason | 270/270 | 270/270 | 270/270 | 270/270 | 1080/1080 |
+  | Rule rows: altered `mon` records, rejected for the intended reason | 3894/3894 | 3894/3894 | 3894/3894 | 3894/3894 | 15576/15576 |
+  | Rule rows: altered `history` records, rejected for the intended reason | 3054/3054 | 3054/3054 | 3054/3054 | 3054/3054 | 12216/12216 |
+  | Choice switched to another tied best move, accepted | 14/14 | 11/11 | 14/14 | 11/11 | 50/50 |
+
+  The altered `chosen` and `mon` records in the first two new groups cover all 14 unforced decision rows (12 singles, 2 doubles) of each ROM: every AI battler's `chosen` record, and every battler's `mon` record at every decision. Each is removed; duplicated; given a conflicting duplicate before, and after, the real record; copied to a battler that should have none; or moved to that battler. In doubles each `mon` record is also moved to the other decision, and in every row one is copied ahead of the first decision. The altered row gives only the intended reasons, every other case of that log still gets a verdict and passes, and the unedited logs pass. The rule-row controls judge one row at a time. `test_floors.py` runs all of these on its made-up logs (14724/14724 per game).
+
+  The previous check had passed every identical duplicate, every conflicting duplicate with the real record last, the extra `chosen` records and the `mon` records ahead of the first decision.
+
+  The AI replay and selection controls under **Foresight AI** were rerun: 732/732 verdicts (183 per ROM), 14888/14888 edited logs and 556/556 other-build checks failed as required, and 86/86 controls passed. The five `fl7` run folders match the coordinator's SHA-256 manifests, before and after. Outputs are in the worktree's ignored `build\ai-formats\offline\choice-check\`.
+
+  Still open:
+
+  - [ ] Single and Double challenges above 1F. Knockout and Mixed upper floors and the roof were covered in `run-005`.
+  - [ ] A Battle Tower battle entered through the game (the Battle Tower coverage is its flag only), and e-Reader battles (not set up).
+  - [ ] Some conflicting `party`, `saw` and `cmd` records can pass in rows that do not compare those values.
+  - [ ] Physical hardware, Game Link Cable, Wireless Adapter and Pal Park.
+
 - [x] **Facade AI** — Score Facade using the user's status. **Reviewed 2026-12-27.**
 
   **Incorrect check.** `AI_CV_Facade` (`data/battle_ai_scripts.s`) read `AI_TARGET`'s status. The move doubles on the *user's* status: `BattleScript_EffectFacade` uses `jumpifstatus BS_ATTACKER`. Both use the same mask (poison, toxic, burn, paralysis), so only the battler was wrong.
@@ -1257,6 +1404,38 @@ The historical evidence below comes from EarthBrown's English FireRed 1.1 builds
   Seen during testing, not changed: AI damage estimates leave out Facade's doubling, so `TRY_TO_FAINT` still treats it as a 70-power move.
 
   Independent Codex review reran the full matrix on the archived ROM and ELF pairs with private mGBA settings. All 48 cases passed on each ROM. Both controls failed 39 cases when judged against the corrected behavior. The EarthBrown ROMs differ by a single battler operand byte, and the stock ROM matches `firered_rev1.sha1`. The review used the archived builds because other sessions had been rebuilding the shared checkout.
+
+  **FireLeaf Definitive: doubles and special trainer formats (2026-12-31, reviewed by Codex on 2027-01-01).** Setup, flags, hashes, commands and evidence paths are in the FireLeaf follow-up under **Foresight AI**. Retail 1.1 and Definitive met their expectations in FireRed and LeafGreen.
+
+  Facade's score beside Splash (100). Singles are identical in Trainer Tower and under the Battle Tower flag; the AI user is battler 1 and its target battler 0.
+
+  | Status | Retail 1.1 | Definitive |
+  | --- | --- | --- |
+  | none | 100 | 100 |
+  | user poison, burn, paralysis or toxic | 100 | 101, chosen |
+  | target poison or burn | 101, chosen | 100 |
+  | user paralysis, target burn | 101, chosen | 101, chosen |
+  | user sleep, target burn | 101, chosen | 100 |
+
+  Doubles move a poison, burn or paralysis status between the four battlers and hold the rest equal (identical in Trainer Tower and the ordinary double). Scores are for AI battler 1 / AI battler 3.
+
+  | Both aim at | Status on | Retail 1.1 | Definitive |
+  | --- | --- | --- | --- |
+  | battler 0 | AI battler 1 | 100 / 100 | **101** / 100 |
+  | battler 0 | AI battler 3 | 100 / 100 | 100 / **101** |
+  | battler 0 | the target, battler 0 | 101 / 101 | 100 / 100 |
+  | battler 0 | battler 2 | 100 / 100 | 100 / 100 |
+  | battler 2 | battler 0 | 100 / 100 | 100 / 100 |
+  | battler 2 | the target, battler 2 | 101 / 101 | 100 / 100 |
+  | battler 2 | AI battler 1 | 100 / 100 | **101** / 100 |
+  | battler 2 | AI battler 3 | 100 / 100 | 100 / **101** |
+
+  Per ROM, in both games: 37/37 live (9 Tower singles, 9 Tower doubles, 9 ordinary double, 9 Battle Tower flag, 1 control); edited logs that failed, 796/796 retail and 808/808 Definitive; other-build failures 36/36.
+
+  Still open:
+
+  - [ ] Statuses were written, and the scoring turns were not played out. AI damage estimates still leave out Facade's doubling.
+  - [ ] The untested modes, hardware, link and Pal Park items listed under **Foresight AI**.
 
 - [x] **Weather AI** — Clear the AI's weather result in clear conditions and account for weather suppression when scoring the healing moves. **Reviewed 2026-12-27.**
 
@@ -1344,6 +1523,41 @@ The historical evidence below comes from EarthBrown's English FireRed 1.1 builds
   - [ ] Other regression suites.
 
   Independent Codex review ran all 106 rows on the archived weather-only build with stock Fly expectations. All passed. The complete current matrix also passed 106 of 106 each on stock FireRed 1.1, the matched weather pre-fix build, and the build with both fixes. The stock ROM matched `firered_rev1.sha1`.
+
+  **FireLeaf Definitive: doubles and special trainer formats (2026-12-31, reviewed by Codex on 2027-01-01).** Setup, flags, hashes, commands and evidence paths are in the FireLeaf follow-up under **Foresight AI**. Retail 1.1 and Definitive met their expectations in FireRed and LeafGreen. Each row also checks what `get_weather` returned.
+
+  Candidate score beside Splash (100). Singles are identical in Trainer Tower and under the Battle Tower flag; doubles in Trainer Tower and the ordinary double, with both AI battlers agreeing.
+
+  | Case | Retail 1.1 | Definitive |
+  | --- | --- | --- |
+  | Clear, Hail vs Speed Boost target; Rain Dance vs Stench target | 92 | 100, chosen |
+  | Clear, Sunny Day vs Stench target | 101, chosen | 100 |
+  | Clear, Moonlight vs Speed Boost target | 100 | 102, chosen |
+  | Rain or hail, healing with Cloud Nine or Air Lock on the other side | 100 | 102, chosen |
+  | Sand, Moonlight, AI user Cloud Nine | 100 | 102, chosen |
+  | Rain, Moonlight, nothing suppressing | 100 | 100 |
+  | Sun, Morning Sun | 102, chosen | 102, chosen |
+  | Rain, Rain Dance, Cloud Nine target | 92 | 92 |
+  | Doubles: rain, Moonlight, Cloud Nine on the AI's partner or Air Lock on the untargeted foe | 100 | 102, chosen |
+  | Doubles: clear, Hail, Speed Boost foe in battler 0, AI aims at battler 2 | 100 | 100 |
+
+  Per ROM, in both games: 35/35 live (11 Tower singles, 6 Tower doubles, 6 ordinary double, 11 Battle Tower flag, 1 control); edited logs that failed, 757/757 retail and 725/725 Definitive; other-build failures 26/26.
+
+  **Limitations observed, unchanged.** These 20 rows per ROM (10 Tower singles, 10 Battle Tower flag) record current behavior (one of them is the full move record under **Move-history AI**) and passed on all four ROMs, with 380/380 retail and 362/362 Definitive edited logs failing:
+
+  | Case | Retail 1.1 | Definitive |
+  | --- | --- | --- |
+  | Rain Dance while raining, Rain Dish user | 93 | 93 |
+  | Rain Dance replacing sun under Cloud Nine | 101, chosen | 101, chosen |
+  | Sandstorm, Sand Veil user | 100 | 100 |
+  | Dig in hail, Dive in sandstorm, user slower | 99 | 100, chosen |
+
+  Played out, Dig in hail and Dive in sandstorm took no weather damage, while Splash lost 1/16 of maximum HP. Neither build's AI scores that benefit.
+
+  Still open:
+
+  - [ ] The limitations above (no rebalance was attempted).
+  - [ ] The untested modes, hardware, link and Pal Park items listed under **Foresight AI**.
 
 - [x] **Move-history AI** — Use observed moves and guard the AI's move effect, power and type lookups. **Reviewed 2026-12-27.**
 
@@ -1464,6 +1678,34 @@ The historical evidence below comes from EarthBrown's English FireRed 1.1 builds
   - [ ] Trainer Tower, Battle Tower and e-Reader battles.
   - [ ] Physical hardware, two-console link play and Pal Park.
   - [ ] Other regression suites.
+
+  **FireLeaf Definitive: doubles and special trainer formats (2026-12-31, reviewed by Codex on 2027-01-01).** Setup, flags, hashes, commands and evidence paths are in the FireLeaf follow-up under **Foresight AI**. Retail 1.1 and Definitive met their expectations in FireRed and LeafGreen.
+
+  Candidate score beside Splash (100). Singles are identical in Trainer Tower and under the Battle Tower flag.
+
+  | Case | Retail 1.1 | Definitive |
+  | --- | --- | --- |
+  | Razor Wind: no Protect seen; Protect known but never used; repeated move; after a switch | 98 | 100, chosen |
+  | Razor Wind: Protect recorded, or just used | 98 | 98 |
+  | Fly, last move unavailable (effect guard); Lock-On (effect 94) | 99; 99 | 101; 100, chosen |
+  | Counter, last move unavailable (power guard) | 99 | 100, chosen |
+  | Counter after a physical; a special move | 101; 99 | 101; 99 |
+  | Counter; Harden, last move turning unavailable between lookups (type guard) | 99; 98 | 101; 100, chosen |
+
+  The type guard cannot be reached by play: the harness changes the last move between the two lookups. Out-of-range reads are marked with a poison byte, as in the earlier lookup-guard rows.
+
+  **Ownership in doubles** (Trainer Tower and ordinary double). Each player position has its own record, and a decision reads and writes its own target's. With Protect recorded for battler 0 only, Definitive scored 98 aiming at battler 0 and 100 at battler 2; the same held for battler 2's record. With the two AI battlers aimed apart, only the one aimed at the Protect user scored 98. A switch in battler 0's position cleared that record alone. Retail scored 98 in all of these.
+
+  **Real turns** (Trainer Tower; no history written). Singles, over five turns: the player used Splash, Protect, switched and used Splash again. Definitive scored Razor Wind 100, 100, 98 after Protect, then 100 and 100 against the replacement; retail scored 98 throughout. Doubles, over three turns: after battler 0 used Protect, only the AI battler aimed at it scored 98, and after that Pokémon switched both scored 100.
+
+  **What the AI remembers.** Only the decision's own target is observed: a Protect used by the other player battler is not recorded (both AI battlers scored 100). The record holds eight moves, so with eight stored a newly used Protect is missed (Definitive 100, retail 98).
+
+  Per ROM, in both games: 51/51 live (13 Tower singles, 8 Tower doubles, 8 real turns, 8 ordinary double, 13 Battle Tower flag, 1 control); edited logs that failed, 1048/1048 retail and 976/976 Definitive; other-build failures 37/37. The full-record row is counted with the 20 limitation rows under **Weather AI**.
+
+  Still open:
+
+  - [ ] Real turns do not cover Fly, Dig, Counter or the lookup guards, or a switch that replaces a fainted Pokémon.
+  - [ ] The untested modes, hardware, link and Pal Park items listed under **Foresight AI**.
 
 ## Preserved glitches
 

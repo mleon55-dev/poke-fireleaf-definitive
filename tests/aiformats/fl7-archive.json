@@ -1,0 +1,11 @@
+[
+  {"workdir": "run-001/work", "roms": ["fire-retail", "fire-def"],
+   "sessions": ["ordinary-double", "flag-battletower", "control-noflags"]},
+  {"workdir": "run-002/work-fire", "roms": ["fire-retail", "fire-def"],
+   "sessions": ["tower-single", "tower-double"]},
+  {"workdir": "run-003/work-fire", "roms": ["fire-retail", "fire-def"],
+   "sessions": ["turns-tower-single", "turns-tower-double"]},
+  {"workdir": "run-003/work-leaf", "roms": ["leaf-retail", "leaf-def"],
+   "sessions": ["tower-single", "tower-double", "turns-tower-single", "turns-tower-double",
+                "ordinary-double", "flag-battletower", "control-noflags"]}
+]
