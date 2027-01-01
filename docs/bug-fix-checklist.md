@@ -1773,7 +1773,10 @@ The historical evidence below comes from EarthBrown's English FireRed 1.1 builds
   Untested:
 
   - [ ] Physical hardware.
-  - [ ] Double battles, and battle types that force their own AI flags (Trainer Tower, e-Reader, Battle Tower).
+  - [x] Double battles. FireLeaf follow-up verified doubles scoring.
+  - [x] Trainer Tower battles. FireLeaf follow-up verified the forced AI flags.
+  - [x] Battle Tower AI flags. FireLeaf exercised the flag fixture; mode entry remains unverified.
+  - [ ] e-Reader battles. The shared flag branch was exercised, but direct battle entry remains untested.
   - [ ] Two-console link play. The changed script is not used there.
   - [ ] Other regression suites.
 
