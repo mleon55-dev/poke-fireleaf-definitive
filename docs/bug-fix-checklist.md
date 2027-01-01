@@ -96,6 +96,84 @@ The historical evidence below comes from EarthBrown's English FireRed 1.1 builds
   - [ ] Smoke-test the Hall of Fame and Prof. Oak's PC entries.
   - [ ] Test repeated dismissal on physical hardware.
 
+  FireLeaf follow-up (reviewed by Codex on 2027-01-01; results from 2026-12-31, mGBA 0.11.0 private portable copy; source `e292a98189f3f8da873d5d014653374d1073476a` plus test-only changes in `tests/pcwindow`; 16 MiB ROMs from the shared `e292a9818` build):
+
+  | Build | ROM SHA-1 | ROM SHA-256 | ELF SHA-256 | Linked bytes |
+  | --- | --- | --- | --- | --- |
+  | FireRed 1.1 (control) | `dd5945db9b930750cb39d00c84da8571feebf417` | `729041b940afe031302d630fdbe57c0c145f3f7b6d9b8eca5e98678d0ca4d059` | `f240a2e8f3ecd6bb7723d4e78ebd09255256a0708b90bc4a626835a46f3102c2` | 15,403,808 |
+  | LeafGreen 1.1 (control) | `7862c67bdecbe21d1d69ce082ce34327e1c6ed5e` | `2f978f635b9593f6ca26ec42481c53a6b39f6cddd894ad5c062c1419fac58825` | `8bbe7f48bd1ab9436fd0e3a8db5600c70fdadb69c925d1e9d4400fc513b018b6` | 15,404,564 |
+  | FireRed Definitive | `191b37030d2f436337865d1fbb7f9cb291425498` | `2302a0f8a647390a9c6cf47eef034f29f13ccf8d9e67bbaa9d4dbdac205c935f` | `1a7e6321a1f8909b2689786caf265ce031eb1967b6c3f66a0cda8bf69f8857f6` | 15,403,808 |
+  | LeafGreen Definitive | `2cdba92f773c7d051a46b1f738b365c2a300d404` | `6e55274678839f2ed99f6201939aa4015e22c86cec8a344d9e80ccf44d6d07cb` | `66ce95c6c9aa22783ebe8f3a1b44581db9256e48d3bbdecc647e8540dddfb223` | 15,404,564 |
+
+  Dismissal and DMA (run-002): each Definitive build passed 40 B and 40 See Ya! cycles, four box round trips, player's PC round trips and two final dismissals, with 0 extra windows or heap bytes and 86 dismissals with no pending DMA read from the freed buffer. Each control ran 5 + 5 cycles and kept 10 extra windows and 54,400 heap bytes.
+
+  Separate finding, still open: a failed heap allocation does not return normally. `AllocInternal`'s no-block path calls `AGBAssert` with stop set, which executes the Thumb opcode `0xEFFF` before the `return NULL`. All four builds contain this path, so it is inherited from retail 1.1, not added by Definitive. With the shipped ROMs under mGBA, what followed depended on the caller: entering storage left a blank screen, and the PC menu's failed window left the menu invisible. Where execution goes after `0xEFFF` was not traced; `run-007`, planned to trace it, was withdrawn before execution.
+
+  | Run | What was done | Observed outcome |
+  | --- | --- | --- |
+  | run-001 | Storage request size raised at a breakpoint | Both retail builds and FireRed Definitive: stalled after the press; stopped by hand before LeafGreen Definitive ran |
+  | run-002 | Same, with debugger intervention: `AGBAssert`'s stop argument changed 1 to 0, so `0xEFFF` was bypassed | All four builds: returned to the storage menu with cursor, input, windows, tasks and heap intact, and completed both retries (storage entered and closed twice) |
+  | run-003, run-004 | Forced storage-entry allocation failure with no breakpoint or debugger: the heap's one free block marked used by a memory write | All four shipped builds: blank screen and no return; in run-004 the CPU was sampled in BIOS or internal RAM addresses |
+  | run-005 | As run-004, on temporary ROM copies with only the `0xEFFF` halfword replaced by a no-op | All four copies: returned to the storage menu, then entered and closed storage |
+  | run-006 | Not forced: 40 storage-menu dismissals by button input, until the PC menu's own window allocation fails. Recorded **failed**, because its preset expectation that retail would stop was wrong | See below |
+
+  Run-006: both retail 1.1 builds had 3,672 bytes in their largest free block on the 19th storage-menu visit, below the 5,440-byte window request. The menu was invisible, and the scripted inputs continued through visit 40. Temporary retail copies with `0xEFFF` replaced by a no-op did the same, storing window 255 where the shipped ROMs stored 0. Both Definitive builds showed stable heap use (12,632 bytes) through all 40 visits.
+
+  run-002 and run-005 show the failure branch in `EnterPokeStorage` recovering only once the assert opcode is bypassed; they do not show recovery for the shipped ROMs or hardware. What real hardware does at `0xEFFF` is untested. run-003 to run-005 mark the only free block, so every allocation fails until the marks are removed.
+
+  Unverified: whether normal play can exhaust the heap in Definitive (run-006 exercised only this route), and the second storage allocation's failure path, `CB2_ReturnToPokeStorage`, which was not forced.
+
+  Reproduce, with matching `.gba` and `.elf` pairs in `DIR` and a portable mGBA (one emulator process):
+
+  ```
+  python tests/pcwindow/run.py --mgba PORTABLE\mGBA.exe --romdir DIR --workdir OUT            # run-002
+  python tests/pcwindow/run.py --mgba PORTABLE\mGBA.exe --romdir DIR --workdir OUT2 --probe   # run-004: expected to FAIL
+  python tests/pcwindow/run.py --mgba PORTABLE\mGBA.exe --romdir DIR --workdir OUT3 --probe --nop-assert   # run-005
+  ```
+
+  The run-006 probe is not part of the suite; its script is `leak_probe.py` in that archive.
+
+  Judge saved logs without mGBA. `ARCHIVE` is `archive/fl5` below; all of these exit 0. Except for `--leak`, `--romdir` names the run's own ROM and ELF pairs, which are read with the `nm` and `objdump` under `--msys` (default `C:\msys64`):
+
+  ```
+  python -B tests/pcwindow/run.py --replay --workdir ARCHIVE\run-002\work --romdir ARCHIVE\run-002\roms
+  python -B tests/pcwindow/run.py --replay --probe --no-return --probe-format run-003 --workdir ARCHIVE\run-003\work --romdir ARCHIVE\run-003\roms
+  python -B tests/pcwindow/run.py --replay --probe --no-return --workdir ARCHIVE\run-004\work --romdir ARCHIVE\run-004\roms
+  python -B tests/pcwindow/run.py --replay --probe --workdir ARCHIVE\run-005\work --romdir ARCHIVE\run-005\roms
+  python -B tests/pcwindow/run.py --replay --leak --workdir ARCHIVE\run-006\work
+  python -B tests/pcwindow/test_replay.py --workdir ARCHIVE\run-002\work --romdir ARCHIVE\run-002\roms
+  python -B tests/pcwindow/test_replay.py --probe --no-return --probe-format run-003 --workdir ARCHIVE\run-003\work --romdir ARCHIVE\run-003\roms
+  python -B tests/pcwindow/test_replay.py --probe --no-return --workdir ARCHIVE\run-004\work --romdir ARCHIVE\run-004\roms
+  python -B tests/pcwindow/test_replay.py --probe --workdir ARCHIVE\run-005\work --romdir ARCHIVE\run-005\roms
+  python -B tests/pcwindow/test_replay.py --leak --workdir ARCHIVE\run-006\work
+  ```
+
+  Replay results (2027-01-01, offline; no ROM build, stub assembly or mGBA run):
+
+  | Archive | Replay | Earlier controls | Added controls |
+  | --- | --- | --- | --- |
+  | run-002 | 16/16 verdicts: dismissal, both storage retries, Hall of Fame and Oak's PC | 104/104 | 10/10 |
+  | run-003 | 4/4 show the documented no-return, older probe format | 64/64 | 4/4 |
+  | run-004 | 4/4 show the documented no-return, with the later records | 64/64 | 28/28 |
+  | run-005 | 4/4 no-op assert copies recover and reenter storage | 56/56 | 20/20 |
+  | run-006 | All six reach visit 40: retail and no-op copies lose the menu at visit 19, Definitive heap use is stable | 72/72 | none |
+
+  The 360 earlier controls all pass, as do the 62 added ones. All 1,312 files in run-001 to run-006 matched the coordinator's SHA-256 manifests (`archive/coordinator/fl5-run-*.sha256.json`); run-006's queue result is still the original failure.
+
+  What the replay requires:
+
+  - Every log ends with exactly one `done=1` and carries no error (`--no-return` accepts only the documented one); sizes and pointers are numbers within the heap's bounds.
+  - The failed request and both retries equal the size `EnterPokeStorage` passes to `Alloc`, read from that run's ELF (25,276 bytes in all four builds). The function's bytes in the `.gba` must match the ELF.
+  - A stock control keeps one window and one 5,440-byte tile buffer per dismissal: 10 windows and 54,400 heap bytes at the default `--control-cycles 5`. Definitive keeps none.
+  - Probe logs carry an empty or small-block free list, the build's own `EnterPokeStorage` return address and five PC/LR samples; without a return, every sampled PC is in BIOS or internal RAM. A missing record fails.
+  - `--probe-format run-003` is only for logs from the first probe script, which lacks those three records; it rejects a log that has them. The format is never inferred from the log.
+
+  Limits: `nodebug_alloc_return_on_stack` is written by the Lua from the runner's configuration, not read from the stack, so matching it shows which call site was watched and not that the address was on the stack (`nodebug_stack_returns` in run-004 does not list it). The size and call-site checks read the binaries given by `--romdir`; the logs record no ROM hash. The changed live path was exercised only by calling its fixture checks on the archived binaries, not by a new mGBA run. Still open: where execution goes after `0xEFFF`, and the `CB2_ReturnToPokeStorage` failure case.
+
+  Archives: `poke-earthbrown-master/build/earthbrown-regression-queue/archive/fl5/run-001` to `run-006`, each with its plan, logs, screenshots and source patch.
+
+  Pending: physical hardware, Game Link Cable, Wireless Adapter and Pal Park.
+
 - [x] **Party reorder buffer leak** — Free both animation buffers after each completed party swap.
 
   Cause: `SwitchSelectedMons` (`src/party_menu.c`) allocates `sSlot1TilemapBuffer` and `sSlot2TilemapBuffer` for the slide animation. `Task_SlideSelectedSlotsOnscreen` ends the animation with both `Free` calls commented out, and the next swap overwrites the pointers. Each swap strands 248 bytes (slot 1 with another) or 216 bytes (two of slots 2–6) in two blocks. Returning to the field resets the whole heap (`MoveSaveBlocks_ResetHeap`), so the leak builds up only while the party menu session lasts and cannot be seen after closing it.

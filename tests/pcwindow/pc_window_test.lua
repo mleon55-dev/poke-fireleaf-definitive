@@ -352,10 +352,16 @@ local function playerPcRoundTrip(how)
     check(after == baseline and heapUsed() == baselineHeap, label .. ": resources not back to baseline")
 end
 
+--[[FOLLOWUP]]
+
 local main = coroutine.create(function()
     wait(1)
     for i, byte in ipairs(CFG.stub) do emu:write8(STUB + i - 1, byte) end
     newGame()
+    if CFG.probe then
+        undebuggedFailure() -- sets no breakpoint, so mGBA attaches no debugger
+        return
+    end
     goToPC()
     watchRemoveWindow()
     wait(60)
@@ -385,13 +391,20 @@ local main = coroutine.create(function()
         log("reopened", 1)
         log("dma_checks", dmaChecks)
     end
+    allocationFailure()
+    hallOfFame()
+    oaksPC()
     shot("end")
 end)
 
 local finished = false
 log("started", 1)
+local frames = 0
 callbacks:add("frame", function()
     if finished then return end
+    -- Heartbeat: run.py stops a run whose log stops growing.
+    frames = frames + 1
+    if frames % 300 == 0 then out:write("tick\n"); out:flush() end
     local ok, err = coroutine.resume(main)
     if not ok then log("error", err) end
     if not ok or coroutine.status(main) == "dead" then
