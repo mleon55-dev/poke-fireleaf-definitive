@@ -721,6 +721,7 @@ def lua(value):
                           for k, v in value.items()) + "}"
 
 
+LUA_PARTS = ("followup_test.lua",)  # one Lua chunk; calling.py appends its own part
 STALL = 120  # seconds without a new log line before a run counts as hung
 STALL_LIMIT = 3  # hung runs in a row before the rest are left unrun
 
@@ -741,7 +742,7 @@ def run(args, work, label, rom, case, stub, syms):
            "sym": sym, "scripts": {name: sym[name] for name in SCRIPTS}, "inverse": INVERSE,
            "vblank": [pair("VBlankIntr"), pair("VBlankCB_Battle")],
            "sites": {name: pair(name) for name in SITES}}
-    script.write_text(f"local CFG = {lua(cfg)}\n" + (HERE / "followup_test.lua").read_text())
+    script.write_text(f"local CFG = {lua(cfg)}\n" + "".join((HERE / part).read_text() for part in LUA_PARTS))
     command = [str(args.mgba)]
     for option in ("videoSync=0", "audioSync=0", "mute=1", "fpsTarget=1200"):
         command += ["-C", option]

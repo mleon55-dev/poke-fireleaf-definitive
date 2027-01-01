@@ -806,6 +806,125 @@ The historical evidence below comes from EarthBrown's English FireRed 1.1 builds
   - [ ] Pal Park migration.
   - [ ] Wider calling replacements. Only Metronome was used, forced to Slam (Thunder selected) or Karate Chop (Revenge selected). Mirror Move, Assist, Nature Power and Sleep Talk as the random replacement, and Metronome calling a two-turn, multi-hit or self-targeting move, were not run.
 
+  **FireLeaf calling-move follow-up (2027-01-01, reviewed by Codex).** Source: `origin/main` `fcc085acda676655a89fa361d1e100f46016a0eb` on `test/disobedience-calling-followup`, mGBA 0.11.0, shared ROMs of `e292a9818` (hashes as in the table above). No gameplay source changed, and no new defect was found. New files: `tests/disobedience/calling.py`, `calling_test.lua` and `test_calling_replay.py`. Changed: `followup.py` (its Lua script may now be made of several parts; its cases and verdict rules are the same).
+
+  **Eligibility, from source.** The random branch of `IsMonDisobedient` excludes the selected slot and whatever `CheckMoveLimitations` rejects (empty, no PP, Disable, Torment, Taunt, Imprison, Encore, Choice Band). It has no rule about calling moves, so Mirror Move, Assist, Nature Power and Sleep Talk can each replace the selected move. Taunt would exclude all four, which have no power; no case runs that. The replacement's script runs with `HITMARKER_OBEYS` set, so the called move gets no second obedience check.
+
+  Sleep Talk can replace a move but **cannot call one** this way. A sleeping Pokémon that selects anything but Snore or Sleep Talk stops in `AtkCanceller_UnableToUseMove`, before the obedience check. One that selects Snore or Sleep Talk returns through `BattleScript_IgnoresWhileAsleep`, before the random branch. So the replacement always runs awake, including on the turn the Pokémon wakes up, and fails.
+
+  Each row below took the real branch from the ordinary battle menus, on retail 1.1 and Definitive for both games. Its `ref-*` partner selects a move that arms nothing and reaches the same replacement and called move. Numbers are the HP the foes lose. FireRed and LeafGreen gave the same result line for every case.
+
+  | Selected (armed) → replacement → called | FireRed and LeafGreen 1.1 | Definitive (same as `ref-*`) |
+  | --- | --- | --- |
+  | Facade (x2) → Mirror Move → Swift | 51, x2 | 25 |
+  | Facade (x2) → Assist → Tackle | 18, x2 | 9 |
+  | Facade (x2) → Nature Power → Swift | 26, x2 | 13 |
+  | Doubles, Facade → Mirror Move → Swift | foes lose 30 (x2) and 10 | 15 and 10 |
+  | Doubles, Facade → Assist → Tackle at the other foe | 18, x2 | 9 |
+  | Doubles, Facade → Nature Power → Swift | foes lose 14 (x2) and 7 | 7 and 7 |
+  | Facade (x2) → Mirror Move, nothing to mirror | fails | fails |
+  | Facade (x2) → Assist, no other party member | fails | fails |
+  | Body Slam (paralysis) → Sleep Talk, awake | "But it failed!" | same |
+  | Body Slam → Sleep Talk on the waking turn | wakes, then fails | same |
+
+  In doubles, Swift's script runs once per foe, and the cleanup between them resets the multiplier, so stock's leak reaches only the first foe. Where a move fails, only the pending state at the jump differs between the builds. Assist's partner list starts with Protect, and Tackle is called, so Protect was left out. Nature Power ran on building terrain (8) only.
+
+  **Metronome as the replacement**, with Revenge (x2) selected and its roll set to the called move. Stock still holds x2 at the jump, but no result differs from Definitive:
+
+  | Called | Turn one | Then |
+  | --- | --- | --- |
+  | Fly, singles and doubles | user in the air, no damage | turn two hits the chosen foe at x1 (23; doubles, the other foe, 13) and uses no PP |
+  | Skull Bash | Defense +1, no damage | turn two hits at x1 (32) |
+  | Fury Swipes | three hits at x1, 21 in all, "Hit 3 time(s)!" | |
+  | Swords Dance | user's Attack +2, no HP lost | |
+
+  In every calling-move case, the next turn selects the move in the second slot, which is obeyed in the same battle; for Fly and Skull Bash that is a second full two-turn sequence.
+
+  Rejection controls, identical in all four ROMs, with disobeying rolls armed and Sleep Talk in the other slot: a sleeping Pokémon selecting Body Slam gets "fast asleep" with no obedience roll; one selecting Snore gets one roll and "ignored orders while asleep". Neither enters a calling command or spends PP. On the next turn the obeyed Sleep Talk calls Body Slam or Snore, which shows the called path works when it is reached.
+
+  **Fixture and forced rolls** are those of the follow-up above (`followup_test.lua`): a party built with `ScriptGiveMon`, a changed Trainer name, a trainer table patched in the emulator's ROM copy, HP set to 500 and a written status (poison for Facade, sleep for the Sleep Talk cases). Breakpoints only write `gRngValue` or read state; no dispatch or move code is skipped. Added forced rolls: Assist's first eligible move, Sleep Talk slot 0, and 0 for the partner's Protect and the foe trainers' AI draws.
+
+  **Runs**, under `C:\Users\Michael\Documents\poke-earthbrown-master\build\earthbrown-regression-queue\archive\r4\`:
+
+  | Run | Scope | Verdicts |
+  | --- | --- | --- |
+  | `run-001` | FireRed smoke | 29/30, kept as failed |
+  | `run-002` | FireRed, all 32 cases | 56/64, kept as failed |
+  | `run-003` | FireRed, the 4 doubles Swift cases | 8/8 |
+  | `run-004` | LeafGreen, all 32 cases | 64/64 |
+
+  Both failures were faults in the test. `run-001`: the Twins' AI draws were left unforced, and their values follow the frame they are drawn on, so `ref-double-assist` differed from stock in the order of `Random()` callers only. `run-002`: the judge expected Swift's script once in doubles, not once per foe. A copy of `run-002`'s saved logs passes the corrected judge 64/64. FireRed's live total is 56 verdicts from `run-002` and 8 from `run-003`.
+
+  **Edited-log controls** (`test_calling_replay.py`, offline, on copies). FireRed uses `run-002` with the four doubles cases from `run-003`; LeafGreen uses `run-004`. For each version all 64 unedited verdicts pass and all 302 edited copies are rejected for the intended reason (retail 136, Definitive 166):
+
+  | Control | Rejected per version |
+  | --- | --- |
+  | called-move records removed; renamed to another move | 44/44; 44/44 |
+  | calling command removed | 52/52 |
+  | hits moved to another battler (doubles) | 12/12 |
+  | two-turn: second turn removed, cut short, no damage, still charging, no charging message, next strike removed | 12/12 each |
+  | two-turn: damage record moved ahead of its execution record, on turn 2; on turn 4 | 12/12; 12/12 |
+  | two-turn: damage record renamed to Slam, on turn 2; on turn 4 | 12/12; 12/12 |
+  | stale state restored at the jump; stock log presented as Definitive | 15/15; 15/15 |
+
+  Logs of the controls, the combined and rejudged copies and the 404 replay are ignored by git, under `build\disobedience-calling\` in the `fireleaf-disobedience-calling-followup` worktree.
+
+  The earlier 404-result replay still passes 404/404 with the changed `followup.py`, with all 2,400 archive and ROM files unchanged, as do its 700/700 edited-log, 116/116 damaged-log and 9/9 cleanup controls.
+
+  **Judge tightening (2027-01-01, reviewed by Codex).** Two edits passed the first version of the judge. Offline work only: no ROM was built, no stub assembled and mGBA was not started. Changed: `calling.py` and `test_calling_replay.py`.
+
+  - In each attacker action, a damage record must now follow an execution record for the same move and target, with no other execution record between them. One execution still covers all Fury Swipes hits, and doubles Swift still has one per foe.
+  - On both striking turns (turn 2 for the replacement, turn 4 for the obeyed selection), every damage record must name the resolved move.
+  - The comparison with retail now also compares the order of execution and damage records.
+  - Every judge and comparison failure names the build, game and case. Judge failures also name the action and turn, except the checks on the whole run (menu and action counts).
+
+  Reproduced first against a saved copy of the previous judge, both games, Fly, Skull Bash and doubles Fly with their `ref-*` partners, turns 2 and 4:
+
+  | Edit | Retail verdict accepted | Definitive verdict accepted |
+  | --- | --- | --- |
+  | damage moved ahead of its execution record | 24/24 | 12/24: the cases with armed state; in the other 12 only the comparison with retail rejected it |
+  | damage renamed to Slam | 24/24 | 0/24: only the comparison with retail rejected it |
+
+  The tightened judge rejects all 96 for the new diagnostic, for example:
+
+  ```text
+  stock-firered-metronome-fly: action 2 (turn 2): damage does not follow its execution record: FLY on battler 1, no move had run
+  stock-leafgreen-metronome-skullbash: action 2 (turn 2): replacement: second turn damage from [SLAM], wanted SKULL_BASH
+  fixed-leafgreen-ref-metronome-fly: action 4 (turn 4): next selection: second turn damage from [SLAM], wanted FLY
+  ```
+
+  Results after the change:
+
+  | Check | FireRed retail / Definitive | LeafGreen retail / Definitive |
+  | --- | --- | --- |
+  | Counting verdicts replayed | 32/32 / 32/32 | 32/32 / 32/32 |
+  | Edited copies rejected | 136/136 / 166/166 | 136/136 / 166/166 |
+  | Each damage record moved early, one at a time (scratch check, every case) | 58/58 / 58/58 | 58/58 / 58/58 |
+
+  The 604 edited copies are the 508 earlier controls and the 96 new ones. A combined copy with four broken logs still gave all 128 verdicts: 124 passed and those four failed. The 404-result replay passes 404/404 with its 2,400 archive and ROM files unchanged; its 700, 116 and 9 controls were not rerun, as `followup.py` did not change. SHA-256 listings of the four R4 run folders, the shared build and the four coordinator manifests (1,016 files) are identical before and after, and the run folders match their manifests. `run-001` and `run-002` keep their failed queue results.
+
+  Evidence is ignored by git, under `build\disobedience-calling\tighten\` in the `fireleaf-disobedience-calling-followup` worktree: `combined\` (the counting logs), `previous\` (the saved judge), `reproduce.log`, `replay-128.log`, `controls-*.log`, `sweep.log`, `broken-replay.log`, `archive-replay.log`, `hashes-before.json`, `hashes-after.json` and the scratch scripts.
+
+  ```powershell
+  rtk proxy python -B tests/disobedience/calling.py --replay --workdir build/disobedience-calling/tighten/combined/work --roms C:/Users/Michael/Documents/poke-earthbrown-master/build/earthbrown-regression-queue/archive/fireleaf-shared/e292a9818/roms
+  ```
+
+  ```powershell
+  rtk proxy python -B tests/disobedience/test_calling_replay.py --workdir build/disobedience-calling/tighten/combined/work --roms C:/Users/Michael/Documents/poke-earthbrown-master/build/earthbrown-regression-queue/archive/fireleaf-shared/e292a9818/roms --games firered --out build/disobedience-calling/tighten/controls-firered-again
+  ```
+
+  ```powershell
+  rtk proxy python -B tests/disobedience/test_calling_replay.py --workdir build/disobedience-calling/tighten/combined/work --roms C:/Users/Michael/Documents/poke-earthbrown-master/build/earthbrown-regression-queue/archive/fireleaf-shared/e292a9818/roms --games leafgreen --out build/disobedience-calling/tighten/controls-leafgreen-again
+  ```
+
+  ```powershell
+  rtk proxy python -B tests/disobedience/replay_archive.py --archive C:/Users/Michael/Documents/poke-earthbrown-master/build/earthbrown-regression-queue/archive/fl2 --shared C:/Users/Michael/Documents/poke-earthbrown-master/build/earthbrown-regression-queue/archive/fireleaf-shared/e292a9818 --out build/disobedience-calling/tighten/archive-replay-again
+  ```
+
+  Limits: the order rule is checked against saved logs only, not a new mGBA run. It covers execution and damage records, not where accuracy checks or messages fall between them.
+
+  Physical hardware, Game Link Cable, Wireless Adapter and Pal Park testing remain pending.
+
 - [x] **Lightning Rod vacant slot and other leftover Abilities** — Clear the fainted battler's Ability and held item when the normal cleanup is skipped. **Reviewed 2026-12-27.**
 
   Root cause: retail can leave a fainted battler's Ability and held item in its slot. `Cmd_getexp` clears both, but `HandleFaintedMonActions` skips that script when `givenExpMons` already has the bit for the battler's party index. Only foe faints set those bits, yet the test applies to both sides. So a player Pokémon whose party index matches a foe that already fainted keeps both, and `FaintClearSetData` does not clear them either. With no replacement, the slot is left with 0 HP, the absent flag and the old Ability. Several lookups search every slot for an Ability without testing HP, so it keeps working.
