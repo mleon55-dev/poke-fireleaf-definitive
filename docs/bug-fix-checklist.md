@@ -405,13 +405,127 @@ The historical evidence below comes from EarthBrown's English FireRed 1.1 builds
 
   - [ ] Two-console cable and Wireless Adapter battles, including Union Room.
   - [ ] Physical hardware.
-  - [ ] Magnet Pull, Arena Trap, Cloud Nine and Minus (same lookups as cases above, not run separately).
-  - [ ] The other leftover cases in the player's right slot.
-  - [ ] Leftover data on a foe slot (no way to create it was found), and reviving a fainted partner.
+  - [ ] Pal Park migration.
+  - [ ] A natural route that leaves data on a foe slot (see the FireLeaf follow-up below).
 
   The other regression suites were outside this focused run.
 
   Independent Codex review verified the link, HP and absent checks in the compiled cleanup. The archived stock and pre-fix ROM hashes and logs matched all 34 expectations per ROM. The original fixed logs in `build/lightningrod-test/` included runs affected by the concurrent rebuild. A fresh run passed all 34 fixed cases against the verified stock controls, using a frozen copy of the newer checkout ROM and ELF (ROM SHA-1 `517fbe0388911b2f73a5ba6a991c46a2b375dea7`) and private emulator settings. All six link flag cases passed. The frozen stock ROM matched `firered_rev1.sha1`.
+
+  **FireLeaf Definitive follow-up (2026-12-31, reviewed).** Everything above this paragraph is EarthBrown evidence. This section is the FireLeaf evidence, on `main` at `e292a98189f3f8da873d5d014653374d1073476a` with no game source changes, comparing English retail 1.1 (the control) with Definitive for each version. mGBA 0.11.0. No new game defect was found.
+
+  | Cases (each on both ROMs of a pair) | FireRed pair | LeafGreen pair |
+  | --- | --- | --- |
+  | `existing`: the 34 cases above | 68/68 | 68/68 |
+  | `abilities`: Magnet Pull, Arena Trap, Cloud Nine, Minus | 60/60 | 60/60 |
+  | `mirrors`: the other player side cases in the right slot | 30/30 | 30/30 |
+  | `paths`: revival, foe faint paths, injected foe slot | 30/30 | 30/30 |
+  | Edited logs rejected for the intended reason | 488/488 | 488/488 |
+
+  LeafGreen gave the same measured values as FireRed on all 188 result lines, so the FireRed values below stand for both.
+
+  New Ability cases. Each has a fainted holder with its data left behind, a `-cleared` control (the holder is absent and its data is gone) and a `-live` control (the holder is on the field), with the holder on the left and on the right. The lookup was confirmed by a breakpoint on `AbilityBattleEffects`. Values are left / right.
+
+  | Ability and effect | Lookup | Cleared | Living holder | Left behind, retail | Left behind, Definitive |
+  | --- | --- | --- | --- | --- | --- |
+  | Magnet Pull: the foe's AI keeps Skarmory in | other side (14), `ShouldSwitch` | switches | stays | stays | switches |
+  | Arena Trap: the foe's AI keeps Chansey in | other side (12), `ShouldSwitch` | switches | stays | stays | switches |
+  | Cloud Nine: Water Gun damage in rain | all slots (14), damage calculation | 49 / 48 | 34 / 33 | 34 / 33 | 49 / 48 |
+  | Cloud Nine: sandstorm damage | on the field with HP (19) | 7 / 7 | 0 / 0 | 7 / 7 | 7 / 7 |
+  | Minus: partner Plusle's Water Gun damage | all slots (14), damage calculation | 21 / 19 | 30 / 28 | 30 / 28 | 21 / 19 |
+
+  The sandstorm lookup tests HP, so a fainted holder's Cloud Nine has no effect there on either build. In the right slot, Pressure (2 PP against 1, for the foe's Swift and the player's Earthquake), Plus (25 damage against 17), Air Lock (33 against 48), Shadow Tag (the foe stays against switches) and the Lightning Rod cases behaved as on the left, and `link-pressure-right` kept the retail result on both builds.
+
+  Magnet Pull needs one extra condition. The AI weighs the move that last landed on Skarmory, and `HandleAction_ActionFinished` clears that record when Skarmory's own action ends. Skarmory therefore uses Helping Hand, whose priority makes it act before the Water Gun. A first run used Splash, so the `-cleared` control never switched; those results proved nothing and were replaced. The judge now rejects a Magnet Pull result whose `-cleared` control stayed in.
+
+  Revival (`revive-left`, `-right`, and `revive-cleared-*`): the partner is revived from the Bag on the turn after it fainted. Before the Revive, the vacant slot holds Lightning Rod and Charcoal on retail (nothing in the cleared cases) and nothing on Definitive, and the party member is at 0 HP with its Charcoal. After it, on both builds, the slot is occupied by the same party member (matching personality, species and item) at half its maximum HP (32 left, 31 right), with Lightning Rod and Charcoal; the other member is unchanged. The revived Pokémon is asked for its move, uses it, stays in, and draws the next Thunderbolt.
+
+  Foe slot, natural routes. The holder was a foe and fainted by a direct hit (both slots), after a player Pokémon with the same party index had fainted (both slots), and, in the left slot, by Self-Destruct, by sandstorm at the end of the turn and from Spikes on switching in. In every case, on both builds, `Cmd_getexp` cleared the slot's Ability and item. By source inspection, the skipped cleanup needs `givenExpMons` to hold the bit for that foe's party index already, which only an earlier faint of the same foe sets. No route to that was found; this does not prove there is none.
+
+  Foe slot, **injected** (not a natural reproduction): the fixture sets the holder's bit in `givenExpMons` before it faints. Retail then keeps the data, and Lightning Rod draws the player's Thunderbolt into the empty slot, Shadow Tag refuses the player's switch and Magnet Pull refuses the switch of a Steel Pokémon. Definitive clears the data in `HandleFaintedMonActions`, and none of the three happens.
+
+  Forced and injected state: the roll setup above applies. The new cases also force the AI's roll to switch to a Pokémon that absorbs the move. Only the `injected-*` cases write game state after the battle starts.
+
+  Builds: the shared build of `e292a9818` (`build/earthbrown-regression-queue/archive/fireleaf-shared/e292a9818/roms/` in the `poke-earthbrown-master` folder), where `compare_firered_rev1` and `compare_leafgreen_rev1` reported `OK`. All four ROMs are 16,777,216 bytes. EWRAM ends at `0203fbb0` (retail) or `0203fbb4` (Definitive), below the fixture's `0203fc00`–`02040000`, and `gMain` is at `030030f0` in every ELF. Each run repeats these checks before it starts.
+
+  | ROM | ROM SHA-1 | ELF SHA-1 |
+  | --- | --- | --- |
+  | `pokefirered_rev1` | `dd5945db9b930750cb39d00c84da8571feebf417` | `4041a9a0a485d0ccfa11809408f111891c619de8` |
+  | `pokefireleafdefinitive_firered` | `191b37030d2f436337865d1fbb7f9cb291425498` | `1f47bda38bde7451cdd8c85b697d8cc5d9c32ec3` |
+  | `pokeleafgreen_rev1` | `7862c67bdecbe21d1d69ce082ce34327e1c6ed5e` | `20d433a4941f3f620345fde5524ab825e8b0eddd` |
+  | `pokefireleafdefinitive_leafgreen` | `2cdba92f773c7d051a46b1f738b365c2a300d404` | `21574d35d32fa4c1689c11d68429ecb6034fae08` |
+
+  Commands, run from the repository root. ROM arguments have no extension, and each work folder must be new:
+
+  ```powershell
+  rtk proxy python tests/lightningrod/followup.py --stock <roms>/pokefirered_rev1 --fixed <roms>/pokefireleafdefinitive_firered --batch abilities --workdir <new folder>
+  ```
+
+  ```powershell
+  rtk proxy python tests/lightningrod/followup.py --replay --workdir <that folder> --batch abilities --out <new folder>
+  ```
+
+  `--batch` is `existing`, `abilities`, `mirrors` or `paths`. `--replay` judges the saved logs again without an emulator, then judges edited copies: a stale Ability kept or dropped, the absent flag moved to another slot, and the revival, re-entry, lookup, clearing or injection records removed. The work folder is only read; edited logs go to `--out`.
+
+  Evidence, under `build/earthbrown-regression-queue/archive/fl3/` in the `poke-earthbrown-master` folder:
+
+  - `run-002`: FireRed `abilities`. 48 verdicts stand, judged again with the final judge. Its 12 Magnet Pull verdicts failed (Splash setup, above) and are replaced by `run-003`.
+  - `run-003`: FireRed `mirrors`, `paths` and Magnet Pull. `chosen-vacant-right` failed on both ROMs because the judge expected the foe to aim at the vacant slot only for a case named exactly `chosen-vacant`. The one line fix is in `tests/lightningrod/run.py`; the logs then passed unchanged.
+  - `run-007`: FireRed `existing`, and a live rerun of `chosen-vacant-right`.
+  - `run-008`: all four LeafGreen batches, 188 results, no failures.
+  - `run-009`: `tests/lightningrod/run.py` on its own, because the Lua it shares changed. 13 of its 34 cases on the FireRed pair, 26/26. The full 34 ran only through `followup.py`.
+
+  The queue plans, and the replay output of `run-002` and `run-003` under the final judge, are in `build/leftover-abilities/` of the `fireleaf-leftover-abilities` worktree.
+
+  **Strict replay (2026-12-31, offline, reviewed).** Replay refuses an incomplete, damaged or misplaced archive. No ROM was built, no stub assembled and no emulator started.
+
+  - Inventory: the expected cases come from the batches in `followup.py`, chosen by `--batch` or `--cases` or by the queue plan beside the folder (the two must agree), plus the controls they are compared with. `cases.json` is only checked against them. An empty inventory, or a missing, duplicate or unknown case, and a missing stock or fixed log, fail the replay.
+  - Markers: the first record of a log must be its only `started|1` and the last its only `done|1`, with at least one `menu` record between them. Wrong values, missing or repeated markers, and records after `done|1` fail, as does any `error` record.
+  - Records: every record must be a known kind with the right number of fields and valid numbers; records written once, or once per menu, may not repeat or be missing. `validate` in `run.py` does the marker and record checks for live runs and replays of both scripts. A failure names the game, run folder, case, build and record, with its line where there is one, and the other cases are still judged.
+  - Identity: the logs carry no ROM identifier, so archived replay checks them against the SHA-256 list recorded after the runs, `fl3-archive.sha256`. `run.py` holds that list's own SHA-256 (`32f3cffe…93df`), so a list made again from changed files is refused; nothing writes or extends the list. The run plan (game and ROM pair), `preflight.json`, both symbol records and each log must match their entries at the same run, folder, build and case. The ROM and ELF files must match when present, as they are in the archive (a copy of the records alone has none). `result.json` and `cases.json` are checked too. A missing, duplicate, ambiguous or differing entry is reported by name, and a log that fails is not judged.
+  - `followup.py --archive` always checks identity. `--replay` of either script checks it with `--checksums`, and the folder must sit under its run folder as in the archive; without the option it says the result is not verified. `--archive --unverified` is for judging edited copies and labels its result `UNVERIFIED`.
+  - `--archive` replays the folders that make up the table above and checks that every case is counted once per build and game. It replaces FireRed's 12 `run-002` Magnet Pull results with `run-003`, and its two `run-003` `chosen-vacant-right` results with `run-007`. It checks that these are exactly the failures the queue recorded. The 14 replaced logs stay in the archive and are not counted: both failures came from the test setup or judge, not the game. `run-001` was the smoke run and is not part of the totals.
+
+  The gameplay judges alone cannot tell the ROMs apart: they accept all 94 LeafGreen stock logs as FireRed stock logs and the reverse, and many logs exchanged between stock and Definitive. Only the identity check rejects those.
+
+  Commands, from the repository root. `<fl3>` is the archive, `<roms>` is `archive/fireleaf-shared/e292a9818/roms` beside it, and each `--out` folder must be new and outside the archive. `--checksums` defaults to `tests/lightningrod/fl3-archive.sha256`.
+
+  ```powershell
+  rtk proxy python tests/lightningrod/followup.py --archive <fl3> --out <new folder>
+  ```
+
+  ```powershell
+  rtk proxy python tests/lightningrod/run.py --replay --workdir <fl3>/run-009/work --stock <roms>/pokefirered_rev1 --fixed <roms>/pokefireleafdefinitive_firered --checksums
+  ```
+
+  ```powershell
+  rtk proxy python tests/lightningrod/replay_controls.py --archive <fl3> --out <new folder>
+  ```
+
+  | Verified offline replay | FireRed 1.1 (`dd5945db`) | FireRed Definitive (`191b3703`) | LeafGreen 1.1 (`7862c67b`) | LeafGreen Definitive (`2cdba92f`) |
+  | --- | --- | --- | --- | --- |
+  | `existing` | 34/34 | 34/34 | 34/34 | 34/34 |
+  | `abilities` | 30/30 | 30/30 | 30/30 | 30/30 |
+  | `mirrors` | 15/15 | 15/15 | 15/15 | 15/15 |
+  | `paths` | 15/15 | 15/15 | 15/15 | 15/15 |
+  | Total | 94/94 | 94/94 | 94/94 | 94/94 |
+  | Legacy `run-009`, not in the total | 13/13 | 13/13 | none | none |
+
+  All 376 archived results match, and 488 of 488 edited logs per game (976) are rejected for the intended reason.
+
+  `replay_controls.py` changes scratch copies and runs each replay as its own process: 191 of 191 behaved as required. Each failing control exited nonzero with the expected diagnostic and no traceback.
+
+  - The 85 earlier controls, with the same exit status and verdict counts: empty, shortened, duplicate and unknown inventories, missing logs, bad and duplicate completion records, logged errors, bad numbers, truncated records and files, repeated and missing records, a damaged control case, a plan or recorded result that disagrees, a missing run folder, and cases counted twice or not at all.
+  - Markers, in both games: `started|0`, a missing or second `started`, a record before it, an early `done|1`, `done|1` before the last record, swapped markers, trailing records, and markers with nothing between. The same set runs through `run.py` on FireRed `run-009` and on a plan-less copy of LeafGreen logs.
+  - Identity, in both games: `revive-left` logs copied from the other game (each build), every log of the `paths` folder from the other game, and stock and Definitive logs exchanged (`revive-cleared-left` both ways, `foe-direct-left`). Each is rejected by checksum with the other cases still passing, and the same copy passes without the list. Also an edited log, changed plan, preflight, symbol and case records, a wrong ROM file, another ROM pair, and a missing, duplicate, ambiguous, altered, absent or regenerated list.
+
+  The live verdict code was checked with saved logs in place of the emulator; it has not run with mGBA since this change. The stricter marker rule applies there too. The Lua stops its frame loop at `done|1` but leaves its breakpoints set, so a record written before mGBA is stopped would now fail that case. None of the 458 archived logs has one.
+
+  The output is in `build/leftover-abilities/identity-replay/` of the worktree: `matrix.txt` and `matrix-edited-logs/`, `run-009.txt`, `controls.txt` with each control's output in `c/output/`, and `archive-check.txt`. After the replays all 4,741 files in `fl3` matched the recorded list, with none missing or added. The list and the output of the earlier 85-control run stay in `build/leftover-abilities/strict-replay/`.
+
+  Still unresolved or untested: a natural route that leaves data on a foe slot (the `injected-*` cases are only defensive cleanup coverage), and physical hardware, the Game Link Cable, the Wireless Adapter and Pal Park.
+
+  Changed: `tests/lightningrod/followup.py` and `replay_controls.py` (new), `lightning_rod_test.lua`, `run.py` and this entry. No game source, save, link or Pokémon data change.
 
 - [x] **Stale Special Defense in doubles** — Refresh the right-hand battler's Special Defense after leveling up. **Reviewed 2026-12-27.**
 

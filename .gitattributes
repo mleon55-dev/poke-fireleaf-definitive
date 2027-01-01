@@ -23,3 +23,6 @@ Makefile text eol=lf
 
 *.h linguist-language=C
 *.inc linguist-language=Assembly
+
+# The archived manifest is pinned by its exact byte hash, including CRLF.
+tests/lightningrod/fl3-archive.sha256 -text whitespace=cr-at-eol

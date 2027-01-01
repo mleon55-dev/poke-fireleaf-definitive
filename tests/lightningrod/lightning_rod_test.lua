@@ -47,6 +47,23 @@
 --   items|item0|item1|item2|item3               held items at each menu
 --   pp|battler 0's four|1's|2's|3's             PP at each menu
 --   faint|link flag                             a link case's flag as a faint is handled
+--
+-- followup.py sets CFG.follow and adds scenarios (right slot mirrors, Magnet
+-- Pull, Arena Trap, Cloud Nine, Minus, revival, foe faint paths, injected foe
+-- slot checks). With CFG.follow each menu also records:
+--   party|slot|species|item|abilityNum|hp|maxHP|personality   player party 1-3
+--   index|i0|i1|i2|i3                           gBattlerPartyIndexes
+--   ids|p0|p1|p2|p3                             personality held by each battler slot
+--   flags|absent byte|givenExpMons
+-- and as they happen:
+--   getexp|battler|ability|item|givenExpMons    Cmd_getexp, on each change
+--   write|battler|pc|ability                    a write to a slot's Ability byte
+--   act|attacker|move|target                    every Cmd_attackcanceler
+--   lookup|caseID|ability|return address        AbilityBattleEffects, watched Ability
+--   inject|old|new                              givenExpMons set by the fixture
+--   asked|battler                               the move menu was opened for it
+--   revived|battler                             Revive was used from the Bag
+--   switchmsg|text  or  switched|battler        result of a switch attempt
 
 local MAILBOX, STUB, PARTY = 0x0203FC00, 0x0203FD00, 0x0203FE00 -- unused top of EWRAM
 local A, B, START, RIGHT, LEFT, UP, DOWN = 1, 2, 8, 16, 32, 64, 128
@@ -54,6 +71,7 @@ local S = CFG.sym
 
 local PIDGEY, RATTATA, RHYHORN, STARMIE, SNORLAX = 16, 19, 111, 121, 143
 local TACKLE, WATER_GUN, THUNDERBOLT, METRONOME, SPLASH = 33, 55, 85, 118, 150
+local HELPING_HAND = 270
 local FLAG_SYS_POKEMON_GET = 0x828
 local TRAINER_TWINS_ELI_ANNE, TRAINER_SIZE = 484, 0x28
 local TRAINER_MON_SIZE = 16 -- agbcc pads struct TrainerMonNoItemCustomMoves
@@ -63,6 +81,11 @@ local ITEM_CHARCOAL = 215
 local PP, ITEM = 0x24, 0x2E
 local BATTLE_TYPE_LINK = 1 << 1
 local BATTLE_MON_SIZE, ABILITY, HP = 0x58, 0x20, 0x28
+local BATTLE_MON_PERSONALITY = 0x48
+local DIGLETT, PSYDUCK, MAGNEMITE, VAPOREON, SKARMORY, SHEDINJA = 50, 54, 81, 134, 227, 303
+local SELF_DESTRUCT, SPIKES, SANDSTORM = 120, 191, 201
+local ITEM_REVIVE, MON_DATA_ABILITY_NUM, GIVEN_EXP = 24, 46, 0xDF
+local ABILITY_CLOUD_NINE, ABILITY_MAGNET_PULL, ABILITY_MINUS, ABILITY_ARENA_TRAP = 13, 42, 58, 71
 local MOVE_TARGET = 0x0C -- moveTarget in BattleStruct
 
 local SETUP_SEED, BATTLE_SEED = 0x5EED0001, 0x1234ABCD
@@ -137,18 +160,72 @@ local LEFTOVERS = {
                probe = {WATER_GUN, 3}},
     -- Shadow Tag: the foe's AI cannot switch its sleeping Chansey out.
     trap = {holder = WOBBUFFET, move = SPLASH, foeSpecies = CHANSEY, foeLevel = 30,
-            probe = {SPORE, 3}, spares = true},
+            probe = {SPORE, 3}, spares = {RATTATA, RATTATA}},
+    -- Magnet Pull: the foe's AI cannot switch its Steel Skarmory to the
+    -- Vaporeon that would absorb the Water Gun it just took.
+    -- The AI reads the move that last landed on Skarmory, and the end of
+    -- Skarmory's own action clears it. Helping Hand's priority makes Skarmory
+    -- act first, so the Water Gun is still recorded at the next choice.
+    magnetpull = {holder = MAGNEMITE, abilityNum = 0, move = HELPING_HAND, foeSpecies = SKARMORY, foeLevel = 40,
+                  probe = {WATER_GUN, 3}, spares = {RATTATA, VAPOREON}, lookup = ABILITY_MAGNET_PULL},
+    -- Arena Trap: as "trap".
+    arenatrap = {holder = DIGLETT, abilityNum = 1, move = SPLASH, foeSpecies = CHANSEY, foeLevel = 30,
+                 probe = {SPORE, 3}, spares = {RATTATA, RATTATA}, lookup = ABILITY_ARENA_TRAP},
+    -- Cloud Nine: rain stops raising Water Gun's damage (damage calculation).
+    cloudnine = {holder = PSYDUCK, abilityNum = 1, move = RAIN_DANCE, foeSpecies = SNORLAX, foeLevel = 40,
+                 probe = {WATER_GUN, 3}, lookup = ABILITY_CLOUD_NINE},
+    -- Cloud Nine: end of turn sandstorm damage (a lookup that checks HP).
+    cloudninesand = {holder = PSYDUCK, abilityNum = 1, move = SANDSTORM, foeSpecies = SNORLAX,
+                     foeLevel = 40, lookup = ABILITY_CLOUD_NINE},
+    -- Minus: Plusle's special attack is raised.
+    minus = {holder = MINUN, abilityNum = 0, survivorSpecies = PLUSLE, move = SPLASH, foeSpecies = SNORLAX,
+             foeLevel = 40, probe = {WATER_GUN, 3}, lookup = ABILITY_MINUS},
 }
+local NEW = {magnetpull = true, arenatrap = true, cloudnine = true, cloudninesand = true, minus = true}
 for name, spec in pairs(LEFTOVERS) do
-    for suffix, extra in pairs({[""] = {}, ["-cleared"] = {collide = false}}) do
-        local c = {leftover = true, item = ITEM_CHARCOAL}
-        for k, v in pairs(spec) do c[k] = v end
-        for k, v in pairs(extra) do c[k] = v end
-        SCENARIOS[name .. suffix] = ally(0, c)
+    for _, position in ipairs({{"", 0}, {"-right", 2}}) do
+        local variants = {[""] = {}, ["-cleared"] = {collide = false}}
+        -- A living holder, so that the Ability works as it is meant to.
+        if NEW[name] then variants["-live"] = {ko = false} end
+        for suffix, extra in pairs(variants) do
+            local c = {leftover = true, item = ITEM_CHARCOAL}
+            for k, v in pairs(spec) do c[k] = v end
+            for k, v in pairs(extra) do c[k] = v end
+            SCENARIOS[name .. position[1] .. suffix] = ally(position[2], c)
+        end
     end
 end
 SCENARIOS["link-pressure"] = ally(0, {leftover = true, item = ITEM_CHARCOAL, holder = ABSOL,
                                       move = SWIFT, link = true})
+SCENARIOS["link-pressure-right"] = ally(2, {leftover = true, item = ITEM_CHARCOAL, holder = ABSOL,
+                                            move = SWIFT, link = true})
+
+-- Right slot mirrors of the other Lightning Rod cases.
+SCENARIOS["chosen-vacant-right"] = ally(2, {aim = "holder"})
+SCENARIOS["tackle-right"] = ally(2, {move = TACKLE})
+SCENARIOS["living-metronome-right"] = ally(2, {ko = false, move = METRONOME})
+SCENARIOS["link-living-right"] = ally(2, {link = true, ko = false})
+
+-- Revive the fainted partner from the Bag.
+SCENARIOS["revive-left"] = ally(0, {revive = true, item = ITEM_CHARCOAL})
+SCENARIOS["revive-right"] = ally(2, {revive = true, item = ITEM_CHARCOAL})
+SCENARIOS["revive-cleared-left"] = ally(0, {revive = true, item = ITEM_CHARCOAL, collide = false})
+SCENARIOS["revive-cleared-right"] = ally(2, {revive = true, item = ITEM_CHARCOAL, collide = false})
+
+-- Ways a foe can faint, looking for data left in a vacant foe slot.
+for suffix, slot in pairs({["-left"] = 1, ["-right"] = 3}) do
+    SCENARIOS["foe-direct" .. suffix] = foe(slot, {path = "direct", item = ITEM_CHARCOAL})
+    SCENARIOS["foe-after-player" .. suffix] = foe(slot, {path = "afterplayer", item = ITEM_CHARCOAL})
+    -- Injected: the fixture marks the foe's party index as already given Exp.
+    SCENARIOS["injected-rod" .. suffix] = foe(slot, {path = "direct", item = ITEM_CHARCOAL, inject = true})
+end
+SCENARIOS["foe-selfdestruct-left"] = foe(1, {path = "selfdestruct", item = ITEM_CHARCOAL})
+SCENARIOS["foe-endturn-left"] = foe(1, {path = "endturn", item = ITEM_CHARCOAL, holder = SHEDINJA})
+SCENARIOS["foe-spikes-left"] = foe(1, {path = "spikes", item = ITEM_CHARCOAL, holder = SHEDINJA})
+SCENARIOS["injected-shadowtag-left"] = foe(1, {path = "switchprobe", item = ITEM_CHARCOAL, inject = true,
+                                               holder = WOBBUFFET, partnerSpecies = RATTATA})
+SCENARIOS["injected-magnetpull-left"] = foe(1, {path = "switchprobe", item = ITEM_CHARCOAL, inject = true,
+                                                holder = MAGNEMITE, partnerSpecies = SKARMORY})
 
 local scenario = assert(SCENARIOS[CFG.scenario], "unknown scenario")
 
@@ -186,10 +263,10 @@ local function isCb2(name) return cb2() == S[name] + 1 end
 local PUNCTUATION = {[0x00] = " ", [0xAB] = "!", [0xAC] = "?", [0xAD] = ".", [0xAE] = "-",
                      [0xB4] = "'", [0xB8] = ",", [0x1B] = "e", [0xFE] = " ", [0xFA] = " ", [0xFB] = " "}
 
-local function message()
+local function message(address)
     local text = {}
     for i = 0, 119 do
-        local c = emu:read8(S.gDisplayedStringBattle + i)
+        local c = emu:read8((address or S.gDisplayedStringBattle) + i)
         if c == 0xFF then break end
         if c >= 0xBB and c <= 0xD4 then text[#text + 1] = string.char(65 + c - 0xBB)
         elseif c >= 0xD5 and c <= 0xEE then text[#text + 1] = string.char(97 + c - 0xD5)
@@ -243,6 +320,66 @@ local function logItemsAndPp()
 end
 
 ---------------------------------------------------------------------------
+-- Follow-up records
+---------------------------------------------------------------------------
+-- Substructure positions for personality % 24, as G, A, E, M in storage order.
+local ORDERS = {"GAEM", "GAME", "GEAM", "GEMA", "GMAE", "GMEA", "AGEM", "AGME", "AEGM", "AEMG",
+                "AMGE", "AMEG", "EGAM", "EGMA", "EAGM", "EAMG", "EMGA", "EMAG", "MGAE", "MGEA",
+                "MAGE", "MAEG", "MEGA", "MEAG"}
+
+local function partyMon(index)
+    local at = S.gPlayerParty + 100 * index
+    local personality, otId = emu:read32(at), emu:read32(at + 4)
+    local order = ORDERS[personality % 24 + 1]
+    local function word(sub, offset)
+        local position = order:find(sub, 1, true) - 1
+        return emu:read32(at + 32 + 12 * position + offset) ~ personality ~ otId
+    end
+    local growth = word("G", 0)
+    return growth & 0xFFFF, growth >> 16, (word("M", 4) >> 31) & 1,
+           emu:read16(at + 86), emu:read16(at + 88), personality
+end
+
+local function givenExp() return emu:read8(emu:read32(S.gBattleStruct) + GIVEN_EXP) end
+
+local function logFollow()
+    for i = 0, 2 do log("party", i, partyMon(i)) end
+    local index, ids = {}, {}
+    for battler = 0, 3 do
+        index[#index + 1] = emu:read16(S.gBattlerPartyIndexes + 2 * battler)
+        ids[#ids + 1] = emu:read32(mon(battler, BATTLE_MON_PERSONALITY))
+    end
+    log("index", table.unpack(index))
+    log("ids", table.unpack(ids))
+    log("flags", emu:read8(S.gAbsentBattlerFlags), givenExp())
+end
+
+local lastGetexp, lookups = "", {}
+local function setFollowBreakpoints()
+    emu:setBreakpoint(function()
+        if not battleStarted then return end
+        local battler = emu:read8(S.gBattlerFainted)
+        local record = table.concat({battler, emu:read8(mon(battler, ABILITY)),
+                                     emu:read16(mon(battler, ITEM)), givenExp()}, "|")
+        if record ~= lastGetexp then
+            lastGetexp = record
+            log("getexp", record)
+        end
+    end, S.Cmd_getexp)
+
+    local ok, err = pcall(function()
+        for battler = 0, 3 do
+            emu:setWatchpoint(function()
+                if not battleStarted or not isCb2("BattleMainCB2") then return end
+                log("write", battler, string.format("%08x", emu:readRegister("pc")),
+                    emu:read8(mon(battler, ABILITY)))
+            end, mon(battler, ABILITY), C.WATCHPOINT_TYPE.WRITE)
+        end
+    end)
+    if not ok then log("nowatch", tostring(err)) end
+end
+
+---------------------------------------------------------------------------
 -- Breakpoints
 ---------------------------------------------------------------------------
 local function setLinkFlag(on)
@@ -268,6 +405,8 @@ local function roll(caller)
     if within(caller, sites.Cmd_accuracycheck) then return 0 end -- hit
     if within(caller, sites.Cmd_seteffectwithchance) then return 99 end -- no paralysis
     if within(caller, sites.ShouldSwitchIfNaturalCure) then return 1 end
+    -- Follow-up only: the AI's roll to switch to a Pokemon that absorbs the move.
+    if sites.FindMonThatAbsorbsOpponentsMove and within(caller, sites.FindMonThatAbsorbsOpponentsMove) then return 1 end
 end
 
 local function setBreakpoints()
@@ -302,8 +441,16 @@ local function setBreakpoints()
 
     -- GetMoveTarget counts the opposing Lightning Rods before it redirects.
     emu:setBreakpoint(function()
-        if phase == 1 and within(emu:readRegister("lr") & ~1, CFG.sites.GetMoveTarget) then
+        local caller = emu:readRegister("lr") & ~1
+        if phase == 1 and within(caller, CFG.sites.GetMoveTarget) then
             log("gate", "count", linkFlag(), emu:readRegister("r1"))
+        end
+        if CFG.follow and battleStarted and scenario.lookup and (emu:readRegister("r2") & 0xFF) == scenario.lookup then
+            local key = (emu:readRegister("r0") & 0xFF) .. "@" .. caller
+            if not lookups[key] then
+                lookups[key] = true
+                log("lookup", emu:readRegister("r0") & 0xFF, scenario.lookup, string.format("%08x", caller))
+            end
         end
     end, S.AbilityBattleEffects)
 
@@ -311,7 +458,26 @@ local function setBreakpoints()
         if phase == 1 and scenario.link then setLinkFlag(true) end
     end, S.GetMoveTarget)
 
+    -- The AI reaches this only when nothing earlier in ShouldSwitch keeps the
+    -- foe in. It returns at once unless a damaging move last landed on the foe.
+    if CFG.follow then
+        emu:setBreakpoint(function()
+            if not battleStarted then return end
+            local battler = emu:read8(S.gActiveBattler)
+            log("absorb", battler, emu:read16(S.gLastLandedMoves + 2 * battler))
+        end, S.FindMonThatAbsorbsOpponentsMove)
+    end
+
+    local lastAct = ""
     emu:setBreakpoint(function()
+        if CFG.follow and battleStarted then
+            local record = table.concat({emu:read8(S.gBattlerAttacker), emu:read16(S.gCurrentMove),
+                                         emu:read8(S.gBattlerTarget)}, "|")
+            if record ~= lastAct then
+                lastAct = record
+                log("act", record)
+            end
+        end
         if phase ~= 1 then return end
         log("cancel", emu:read16(S.gCurrentMove), emu:read8(S.gBattlerTarget), linkFlag())
     end, S.Cmd_attackcanceler)
@@ -379,10 +545,21 @@ local function newGame()
     wait(180)
 end
 
--- {species, level, move in all four slots} for battlers 1 and 3.
+-- {species, level, move in all four slots, item} for battlers 1 and 3.
 local function foeParty()
     local party = {}
-    if scenario.foeSide then
+    if scenario.path then
+        local at = scenario.slot == 1 and 1 or 2
+        local path = scenario.path
+        local move = path == "selfdestruct" and SELF_DESTRUCT or SPLASH
+        party[3 - at] = {SNORLAX, 40, path == "endturn" and SANDSTORM or SPLASH}
+        if path == "spikes" then
+            party[at] = {RATTATA, 10, SPLASH}
+            party[3] = {scenario.holder, 10, SPLASH, scenario.item}
+        else
+            party[at] = {scenario.holder, 10, move, scenario.item}
+        end
+    elseif scenario.foeSide then
         local at = scenario.slot == 1 and 1 or 2
         party[at] = {scenario.holder, 10, SPLASH}
         party[3 - at] = {SNORLAX, 40, SPLASH}
@@ -391,7 +568,11 @@ local function foeParty()
         party[at] = {scenario.foeSpecies or PIDGEY, scenario.foeLevel or 10, scenario.move}
         party[3 - at] = {RATTATA, 5, SPLASH}
         -- One to replace the knocked out Rattata and one to switch to.
-        if scenario.spares then party[3], party[4] = {RATTATA, 5, SPLASH}, {RATTATA, 5, SPLASH} end
+        if scenario.spares then
+            local first, second = scenario.spares[1], scenario.spares[2]
+            party[3] = {first, 5, SPLASH}
+            party[4] = {second, second == VAPOREON and 40 or 5, SPLASH}
+        end
     end
     return party
 end
@@ -399,12 +580,15 @@ end
 -- Point the Twins at a two Pokemon custom moveset party held in EWRAM.
 local function patchTrainer()
     local members = foeParty()
+    local held = false
+    for _, member in ipairs(members) do held = held or (member[4] or 0) ~= 0 end
     for i, member in ipairs(members) do
         local at = PARTY + (i - 1) * TRAINER_MON_SIZE
         emu:write16(at, 0)
         emu:write16(at + 2, member[2])
         emu:write16(at + 4, member[1])
-        for move = 0, 3 do emu:write16(at + 6 + 2 * move, member[3]) end
+        if held then emu:write16(at + 6, member[4] or 0) end
+        for move = 0, 3 do emu:write16(at + (held and 8 or 6) + 2 * move, member[3]) end
     end
     local entry = S.gTrainers + TRAINER_SIZE * TRAINER_TWINS_ELI_ANNE
     local function patch(offset, value)
@@ -412,7 +596,7 @@ local function patchTrainer()
         assert(emu:read8(entry + offset) == value, "trainer patch did not take")
     end
     assert(emu:read8(entry + 0x18) == 1, "not a double battle trainer")
-    patch(0x00, 1) -- F_TRAINER_PARTY_CUSTOM_MOVESET
+    patch(0x00, held and 3 or 1) -- F_TRAINER_PARTY_CUSTOM_MOVESET, _HELD_ITEM
     patch(0x20, #members) -- partySize
     for i = 0, 3 do patch(0x24 + i, (PARTY >> (8 * i)) & 0xFF) end
 end
@@ -420,6 +604,21 @@ end
 -- {species, level, moves} for battlers 0 and 2.
 local function playerParty()
     local starmie = {STARMIE, 50, {WATER_GUN, SPLASH, 0, 0}}
+    local path = scenario.path
+    if path == "afterplayer" then
+        -- The weak one shares the foe holder's party index and faints first.
+        starmie = {STARMIE, 50, {WATER_GUN, SPLASH, 0, 0}}
+        local weak, reserve = {RATTATA, 5, {SPLASH, SPLASH, 0, 0}}, {RATTATA, 30, {SPLASH, SPLASH, 0, 0}}
+        if scenario.slot == 1 then return {weak, starmie, reserve} end
+        return {starmie, weak, reserve}
+    elseif path == "switchprobe" then
+        return {starmie, {scenario.partnerSpecies, 30, {SPLASH, SPLASH, 0, 0}}, {RATTATA, 30, {SPLASH, SPLASH, 0, 0}}}
+    elseif path == "spikes" then
+        starmie = {STARMIE, 50, {WATER_GUN, SPLASH, SPIKES, 0}}
+    elseif path == "direct" and scenario.inject then
+        return {starmie, {RATTATA, 30, {THUNDERBOLT, SPLASH, 0, 0}}}
+    end
+    if path then return {starmie, {RATTATA, 30, {SPLASH, SPLASH, 0, 0}}} end
     if scenario.foeSide then return {starmie, {RATTATA, 30, {scenario.move, SPLASH, 0, 0}}} end
     local party = {}
     party[scenario.slot // 2 + 1] = {scenario.holder, 20, {TACKLE, SPLASH, 0, 0}}
@@ -437,9 +636,14 @@ local function startBattle()
     call("ZeroPlayerPartyMons")
     local party = playerParty()
     for slot, member in ipairs(party) do
-        local item = slot == scenario.slot // 2 + 1 and scenario.item or 0
+        local item = not scenario.foeSide and slot == scenario.slot // 2 + 1 and scenario.item or 0
         call("ScriptGiveMon", member[1], member[2], item)
     end
+    if scenario.abilityNum then
+        emu:write8(PARTY + 0x80, scenario.abilityNum)
+        call("SetMonData", S.gPlayerParty + (scenario.slot // 2) * 100, MON_DATA_ABILITY_NUM, PARTY + 0x80)
+    end
+    if scenario.revive then call("AddBagItem", ITEM_REVIVE, 1) end
     for slot, member in ipairs(party) do
         for i, move in ipairs(member[3]) do
             call("SetMonMoveSlot", S.gPlayerParty + (slot - 1) * 100, move, i - 1)
@@ -493,6 +697,7 @@ local function chooseMove(battler, slot, target)
     toActionMenu(battler)
     press(LEFT) press(UP) press(A)
     waitFor("move menu", 300, function() return controller(battler, "HandleInputChooseMove") end)
+    if CFG.follow then log("asked", battler) end
     press(LEFT) press(UP)
     if slot == 1 then press(RIGHT) end
     if slot == 2 then press(DOWN) end
@@ -513,6 +718,7 @@ local function turnMenu()
     log("menu", allHp())
     logSlots("menu")
     logItemsAndPp()
+    if CFG.follow then logFollow() end
 end
 
 -- A turn's choices, keyed by battler. A player Pokemon that has fainted is
@@ -562,11 +768,15 @@ local function playLeftover()
     local knockout = scenario.collide and {slot = 0, target = scenario.fodder} or SPLASH_CHOICE
     turn({[me] = knockout, [partner] = SPLASH_CHOICE})
     turnMenu()
-    turn({[me] = {slot = 0, target = partner}, [partner] = SPLASH_CHOICE})
+    turn({[me] = scenario.ko and {slot = 0, target = partner} or SPLASH_CHOICE, [partner] = SPLASH_CHOICE})
     turnMenu()
     local probe = scenario.probe
-    local target = hp(scenario.fodder) > 0 and probe and probe[2] or nil
-    turn({[me] = probe and {slot = 2, target = target} or SPLASH_CHOICE})
+    -- A single target move asks for one while two or more others can be hit.
+    local others = hp(scenario.fodder) > 0 or hp(partner) > 0
+    local target = others and probe and probe[2] and scenario.user or nil
+    local choices = {[me] = probe and {slot = 2, target = target} or SPLASH_CHOICE}
+    if hp(partner) > 0 then choices[partner] = SPLASH_CHOICE end
+    turn(choices)
     if scenario.spares then
         turnMenu()
         splashTurn()
@@ -576,13 +786,152 @@ local function playLeftover()
     log("continued", 1)
 end
 
+---------------------------------------------------------------------------
+-- The Bag and the party menu
+---------------------------------------------------------------------------
+local function chooseAction(battler, which)
+    toActionMenu(battler)
+    press(LEFT) press(UP)
+    if which == "bag" then press(RIGHT) else press(DOWN) end
+    press(A, 10)
+    waitFor(which, 600, function() return not isCb2("BattleMainCB2") end)
+    wait(120)
+end
+
+local function partyHp(slot) return emu:read16(S.gPlayerParty + 100 * slot + 86) end
+
+local function cursorTo(wanted)
+    for _ = 1, 10 do
+        local slot = emu:read8(S.gPartyMenu + 9)
+        if slot < 6 and wanted(slot) then return slot end
+        press(DOWN, 20)
+    end
+    shot("party-cursor")
+    error("could not reach the wanted party slot")
+end
+
+local function backToBattle(key, limit)
+    for _ = 1, limit do
+        if isCb2("BattleMainCB2") then return end
+        press(key, 45)
+    end
+    shot("stuck-outside-battle")
+    error("did not return to the battle screen")
+end
+
+-- Send in a replacement for a fainted player Pokemon.
+local function replaceFainted()
+    for i = 1, 400 do
+        if not isCb2("BattleMainCB2") then break end
+        wait(30)
+        if i % 3 == 0 then press(B, 1) end
+    end
+    wait(120)
+    cursorTo(function(slot) return slot >= 2 and partyHp(slot) > 0 end)
+    shot("replacement")
+    press(A, 45)
+    press(A, 45)
+    backToBattle(A, 8)
+end
+
+local function playRevive()
+    turnMenu()
+    local me, partner = scenario.survivor, scenario.slot
+    local knockout = scenario.collide and {slot = 0, target = scenario.fodder} or SPLASH_CHOICE
+    turn({[me] = knockout, [partner] = SPLASH_CHOICE})
+    turnMenu()
+    turn({[me] = {slot = 0, target = partner}, [partner] = SPLASH_CHOICE})
+    turnMenu()
+    chooseAction(me, "bag")
+    shot("bag")
+    press(A, 40) -- the Revive
+    press(A, 90) -- USE
+    cursorTo(function(slot) return partyHp(slot) == 0 end)
+    shot("revive-target")
+    press(A, 120)
+    shot("revive-used")
+    backToBattle(A, 12)
+    log("revived", partner)
+    -- If the game asks the revived partner to act in the same turn, use Splash.
+    for _ = 1, 150 do
+        if awaitingAction(partner) then
+            log("same-turn", partner)
+            chooseMove(partner, 1)
+            break
+        end
+        coroutine.yield()
+    end
+    turnMenu()
+    shot("after-revive")
+    splashTurn()
+    turnMenu()
+    shot("revived-acted")
+    log("continued", 1)
+end
+
+local function playFoePath()
+    local path = scenario.path
+    turnMenu()
+    if scenario.inject then
+        local at = emu:read32(S.gBattleStruct) + GIVEN_EXP
+        local old = emu:read8(at)
+        local new = old | (1 << emu:read16(S.gBattlerPartyIndexes + 2 * scenario.slot))
+        emu:write8(at, new)
+        log("inject", old, new)
+    end
+    local strong = path == "afterplayer" and scenario.slot == 3 and 0 or (path == "afterplayer" and 2 or 0)
+    local other = 2 - strong
+    local hit = {slot = 0, target = scenario.slot}
+    if path == "direct" then
+        turn({[0] = hit, [2] = scenario.inject and {slot = 0, target = scenario.survivor} or SPLASH_CHOICE})
+    elseif path == "afterplayer" then
+        local choices = {[strong] = {slot = 0, target = other}, [other] = SPLASH_CHOICE}
+        turn(choices)
+        replaceFainted()
+        turnMenu()
+        turn({[strong] = hit, [other] = SPLASH_CHOICE})
+    elseif path == "selfdestruct" or path == "endturn" then
+        splashTurn()
+    elseif path == "spikes" then
+        turn({[0] = {slot = 2}, [2] = SPLASH_CHOICE})
+        turnMenu()
+        turn({[0] = hit, [2] = SPLASH_CHOICE})
+    elseif path == "switchprobe" then
+        turn({[0] = hit, [2] = SPLASH_CHOICE})
+        turnMenu()
+        chooseMove(0, 1)
+        chooseAction(2, "pokemon")
+        cursorTo(function(slot) return slot >= 2 and partyHp(slot) > 0 end)
+        press(A, 45)
+        press(A, 90) -- SHIFT
+        if isCb2("BattleMainCB2") then
+            log("switched", 2)
+        else
+            log("switchmsg", message(S.gStringVar4))
+            shot("switch-prevented")
+            press(A, 45)
+            backToBattle(B, 8)
+            chooseMove(2, 1)
+        end
+        wait(30)
+    end
+    turnMenu()
+    shot("after-faint")
+    splashTurn()
+    turnMenu()
+    log("continued", 1)
+end
+
 local main = coroutine.create(function()
     wait(1)
     for i, byte in ipairs(CFG.stub) do emu:write8(STUB + i - 1, byte) end
     newGame()
     setBreakpoints()
+    if CFG.follow then setFollowBreakpoints() end
     startBattle()
     if scenario.leftover then return playLeftover() end
+    if scenario.revive then return playRevive() end
+    if scenario.path then return playFoePath() end
     if scenario.foeSide then playFoeSide() else playAllySide() end
     turnMenu()
     shot("menu-after-move")
