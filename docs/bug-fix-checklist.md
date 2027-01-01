@@ -1058,15 +1058,149 @@ The historical evidence below comes from EarthBrown's English FireRed 1.1 builds
   rtk proxy python tests/icefall/run.py
   ```
 
-  Untested:
+  Untested (updated 2026-12-31, see the follow-up below):
 
-  - [ ] Walking the thin tiles at (10,5), (16,9), (8,10), (9,10) and (8,14).
-  - [ ] Egg hatching, field poison, roaming encounters and captures on the ice.
-  - [ ] Saving on B1F after a fall, Quest Log playback, LeafGreen and physical hardware.
+  - [x] Walking the thin tiles at (10,5), (16,9), (8,10), (9,10) and (8,14).
+  - [x] Egg hatching, field poison and captures on the ice. Roaming encounters were run as a forced case only.
+  - [x] Saving on B1F after a fall, Quest Log playback and LeafGreen.
+  - [ ] A roaming encounter in normal play: the game has no route to one here.
+  - [ ] Physical hardware, Game Link Cable, Wireless Adapter and Pal Park.
 
   Independent Codex review verified the ROM hashes and completion logs for all 62 archived cases. A focused rerun passed 13 cases across the three ROMs, including the Bicycle timing, the fall with an encounter armed, held input, and save/reload on and beside the cracked tile. The Bicycle trace shows the task finish the pending crack before the task reset, and the screenshots show the cracked tile on return and the player landing on B1F. Stock FireRed 1.1 matched the repository checksum.
 
   Reopen if the interruption appears in play. Record the floor, tile, movement mode and what interrupted the step.
+
+  **FireLeaf follow-up (2026-12-31, reviewed by Codex on 2027-01-01).** Still not reproduced; no game code changed. All 68 case/ROM results pass on retail 1.1 and Definitive FireRed and LeafGreen (mGBA 0.11.0).
+
+  The thin tiles are on 1F (map 1.111, `FourIsland_IcefallCave_1F`); B1F is map 1.112. Coordinates are local map coordinates as in `map.json`, without the 7-tile border, and are the same in both versions. Each tile was reached from a ladder by button input, cracked, left, stepped on again to fall, and B1F was walked back to 1F, where all nine tiles read thin and their flags clear.
+
+  | Tile | Start on 1F | Steps to the tile beside it | Thin tiles cracked on the way | B1F ladder used |
+  | --- | --- | --- | --- | --- |
+  | (10,5) | (3,17) | 22 | (8,14), (8,10), (8,9) | (12,12) |
+  | (16,9) | (12,3) | 9 | none | (12,3) |
+  | (8,10) | (3,17) | 11 | (8,14) | (12,12) |
+  | (9,10) | (3,17) | 12 | (8,14) | (12,12) |
+  | (8,14) | (3,17) | 7 | none | (12,12) |
+
+  Eligibility and order (source inspection): `ProcessPlayerFieldInput` runs the map's frame script first, then, for a finished step, coord and warp events and the step counts (field poison, Egg cycles), then the wild encounter. So a fall comes before anything due on the breaking step, which then happens on the first B1F step. Thin ice is land-encounter terrain. The roamer's location table (`src/roamer.c`) holds Kanto routes only, so no roamer can be met in Icefall Cave.
+
+  | Cases | Required result | FireRed 1.1 | Definitive FireRed | LeafGreen 1.1 | Definitive LeafGreen |
+  | --- | --- | --- | --- | --- | --- |
+  | `tile-*` | Crack, leave, fall on return, walk back to 1F | 5/5 | 5/5 | 5/5 | 5/5 |
+  | `hatch-crack`, `hatch-break` | A due Egg hatches on the cracking step; on the breaking step it waits for the first B1F step | 2/2 | 2/2 | 2/2 | 2/2 |
+  | `poison-tick`, `-faint`, `-break` | Damage or a faint on the cracking step; on the breaking step it waits for B1F | 3/3 | 3/3 | 3/3 | 3/3 |
+  | `poison-whiteout` | The only Pokémon faints on the cracking step: player moves home (map 4.0, (8,5)), flags clear, can walk | 1/1 | 1/1 | 1/1 | 1/1 |
+  | `capture` | Master Ball capture from an encounter on the cracking step; the crack stays | 1/1 | 1/1 | 1/1 | 1/1 |
+  | `roamer-forced` (**forced**) | Roamer location written to Icefall Cave; run; ice and movement normal | 1/1 | 1/1 | 1/1 | 1/1 |
+  | `save-b1f-floor`, `-ice` | Save where the fall lands, (8,14) or sliding ice (16,9); Continue without a recap; same position; walk to 1F | 2/2 | 2/2 | 2/2 | 2/2 |
+  | `quest-log-fall`, `-ice` | The recap plays and returns control; position kept; on 1F the cracked tile is still cracked and still breaks | 2/2 | 2/2 | 2/2 | 2/2 |
+
+  No version-specific path was found: the judged records match on all four ROMs apart from a second Pokémon's randomly rolled HP.
+
+  Setup is not ordinary play. Each case starts a new game; game functions give the party, flags, items and Egg and warp to a ladder; poison status, HP and step counters are written; breakpoints choose wild-encounter rolls; the forced case writes the roamer's location. Movement, menus, saving and battles use buttons.
+
+  ROMs and ELFs: the shared clean build of `e292a9818`, after both retail comparisons passed. The retail ROMs match `firered_rev1.sha1` and `leafgreen_rev1.sha1`. Each ROM is 16,777,216 bytes.
+
+  | File | ROM SHA-1 | ELF bytes | ELF SHA-1 |
+  | --- | --- | --- | --- |
+  | `pokefirered_rev1` | `dd5945db9b930750cb39d00c84da8571feebf417` | 14,641,452 | `4041a9a0a485d0ccfa11809408f111891c619de8` |
+  | `pokeleafgreen_rev1` | `7862c67bdecbe21d1d69ce082ce34327e1c6ed5e` | 14,643,204 | `20d433a4941f3f620345fde5524ab825e8b0eddd` |
+  | `pokefireleafdefinitive_firered` | `191b37030d2f436337865d1fbb7f9cb291425498` | 14,657,708 | `1f47bda38bde7451cdd8c85b697d8cc5d9c32ec3` |
+  | `pokefireleafdefinitive_leafgreen` | `2cdba92f773c7d051a46b1f738b365c2a300d404` | 14,655,364 | `21574d35d32fa4c1689c11d68429ecb6034fae08` |
+
+  The script checks its scratch range (`0x0203FE00`–`0x02040000`) against each ELF before starting. Two script faults were corrected without changing an expected result: poison had been applied before the walk (`run-001`), and the movement check after the whiteout pressed Left into a table (`run-003`, `run-004`).
+
+  Evidence is in the shared queue archive `<fl6>` = `C:\Users\Michael\Documents\poke-earthbrown-master\build\earthbrown-regression-queue\archive\fl6`. The final 68 results come from:
+
+  | Logs under `<fl6>` | Used for the final result | Queue record, kept as written |
+  | --- | --- | --- |
+  | `run-003/work/icefall` | 32 FireRed results, every case but the whiteout | Failed: the two whiteout cases |
+  | `run-004/work/icefall` | 32 LeafGreen results, every case but the whiteout | Failed: the two whiteout cases |
+  | `run-006/work/icefall` | `poison-whiteout` on all four ROMs; supersedes the failures above | Passed |
+
+  `run-001` (failed) supplies no final evidence. `<fl6>/replays/` holds the offline checks made with the earlier judge.
+
+  A live run needs a folder with the four `.gba`, `.elf` and `.map` sets and a new work folder; the script copies `C:\mGBA-0.11.0` into it:
+
+  ```powershell
+  rtk proxy python tests/icefall/followup.py --roms-dir <roms> --workdir <new-folder>
+  ```
+
+  To replay the 68 results without an emulator:
+
+  ```powershell
+  rtk proxy python tests/icefall/followup.py --replay --workdir <fl6>/run-003/work/icefall --roms pokefirered_rev1 pokefireleafdefinitive_firered --cases tile-10x5 tile-16x9 tile-8x10 tile-9x10 tile-8x14 hatch-crack hatch-break poison-tick poison-faint poison-break capture roamer-forced save-b1f-floor save-b1f-ice quest-log-fall quest-log-ice
+  ```
+
+  ```powershell
+  rtk proxy python tests/icefall/followup.py --replay --workdir <fl6>/run-004/work/icefall --roms pokeleafgreen_rev1 pokefireleafdefinitive_leafgreen --cases tile-10x5 tile-16x9 tile-8x10 tile-9x10 tile-8x14 hatch-crack hatch-break poison-tick poison-faint poison-break capture roamer-forced save-b1f-floor save-b1f-ice quest-log-fall quest-log-ice
+  ```
+
+  ```powershell
+  rtk proxy python tests/icefall/followup.py --replay --workdir <fl6>/run-006/work/icefall --cases poison-whiteout
+  ```
+
+  The judge (`followup_common.py`, shared with the Day Care suite) was tightened later on 2026-12-31. A log passes only with exactly one `completed=1` after every `E|` and `B|` record, then exactly one `done=1`; no `error=` record; and well-formed records with no repeated key. Problems are listed by case, ROM, phase and line. A selection with no applicable case/ROM pair is refused. Replayed with this judge (no emulator, no ROM build; the queue had run the earlier judge):
+
+  | Game | Archived results as expected | Edited or mislabeled copies rejected | Badly formed copies rejected |
+  | --- | --- | --- | --- |
+  | FireRed | 34/34 | 2,354/2,354 | 2,490/2,490 |
+  | LeafGreen | 34/34 | 2,354/2,354 | 2,490/2,490 |
+
+  The 4,708 edited copies are a missing or repeated record, a wrong map, position or other value, no completion or an added error. The 4,980 badly formed copies are early or reversed markers, missing, repeated or invalid markers, an error after `done=1`, and repeated or malformed fields and record names; each had to be rejected for that reason. The selection controls need no archive and passed 14/14 (4 Icefall, 10 Day Care, split evenly by game):
+
+  ```powershell
+  rtk proxy python tests/icefall/followup_controls.py
+  ```
+
+  The archive was only read: SHA-256 listings of its 2,352 files taken before and after are identical. The replay outputs and that listing are in `build/icefall-daycare/replay-tightened/` (untracked) in the `fireleaf-icefall-daycare` checkout. `roamer-forced` remains a forced fixture, not a reachable encounter. Physical hardware, Game Link Cable, Wireless Adapter and Pal Park tests are pending.
+
+  **Judge hardened (2027-01-01, reviewed by Codex on 2027-01-01).** Offline only: no ROM was built, no emulator was launched and no game code or `followup.lua` changed. The judge accepted each of these before:
+
+  | Gap | Rule now |
+  | --- | --- |
+  | No `started=1`, a line after `done=1`, or a line such as `B \|ql_begin` | `started=1` is the first line and appears once; `completed=1` and `done=1` are the last two lines; every other line is an `E\|` or `B\|` record or one of the three `T\|` forms the script writes |
+  | A Continue with no `T\|load_status=1`, or a failed load | A Continue phase holds exactly one `load_status` record, with value 1, before `ql_check` |
+  | `ql_check` with `scenes=junk` counted as a recap | `scenes` must be four numbers before the recap or no-recap expectation applies |
+  | `--roms` naming one ROM twice judged one log twice | The repeated name is reported and the suite exits with code 2 before listing or judging anything |
+
+  The playback, map, position and movement checks are unchanged. Replayed with the five counting commands (the three above and the two under the Day Care entry), each log PASS still requires every copy to be rejected, and the new copies for the stated reason:
+
+  | Icefall Cave | Archived results as expected | Boundary copies rejected | Continue-evidence copies rejected |
+  | --- | --- | --- | --- |
+  | FireRed | 34/34 | 1,512/1,512 | 216/216 |
+  | LeafGreen | 34/34 | 1,512/1,512 | 216/216 |
+
+  Boundary copies (36 per phase log) have a missing, repeated, malformed or misplaced start marker, a line after `done=1` or between the two markers, or a line that is no record. Continue-evidence copies (27 per Continue log) have a missing, repeated, unsuccessful or late `load_status`, or a malformed, wrong-length, missing or wrong-answer scene list. The earlier edited and badly formed totals are unchanged. `followup_controls.py` now also reports repeated-ROM controls, 10/10 (five per game), separately from the 14 selection controls; its whiteout log is built in a temporary folder.
+
+  Limits: these controls show what the judge rejects in edited copies of passing logs; they add no gameplay evidence. The `T\|` forms mirror `followup.lua`, so a change to its output needs the judge updated. The scene check is of form, not of which scene types appear. The judge does not check input-save receipts; all 40 were compared once with their source saves and matched. `build/icefall-daycare/replay-hardened/` (untracked) holds the replay outputs and `verify.py`, which checks 100 unique passing case/ROM pairs, the control totals, the receipts and all 2,352 archive files against the coordinator's checksums (`<fl6>/../coordinator/fl6-*.sha256.json`):
+
+  ```powershell
+  rtk proxy python -I -B build/icefall-daycare/replay-hardened/verify.py <fl6>
+  ```
+
+  **Scene byte range (2027-01-01, reviewed by Codex on 2027-01-01).** Offline only, as above. The logger reads each Quest Log scene type as one byte, but the hardened judge accepted `scenes=256,0,0,0` in a recap log, reproduced on in-memory copies of archived logs from both suites. The judge now requires four decimal values in 0–255 before it applies the recap or no-recap expectation, and reports `ql_check: scenes is '256,0,0,0', wanted scene types in 0-255`. The format rules are unchanged.
+
+  Each replay now adds 16 copies of every Continue log, replacing one of the four scene types at a time. Values `256`, `1000` and a 5,000-digit number must each give only the range diagnostic. `255` must pass the range check: a recap log then passes, and a no-recap log fails only its `0,0,0,0` expectation.
+
+  | Suite and game | Out-of-range copies rejected | `255` copies as required |
+  | --- | --- | --- |
+  | Icefall Cave, FireRed | 96/96 | 32/32 |
+  | Icefall Cave, LeafGreen | 96/96 | 32/32 |
+  | Day Care, FireRed | 144/144 | 48/48 |
+  | Day Care, LeafGreen | 144/144 | 48/48 |
+
+  That is 640 added controls (480 out-of-range, 160 `255`), counted apart from the earlier ones. The judge from before this change misjudges all 480 out-of-range copies. The five replay commands still give 100 unique passing case/ROM pairs (34 Icefall Cave and 16 Day Care per game), with 5,590 edited, 6,606 badly formed, 4,176 boundary and 1,080 Continue-evidence copies all rejected, and no log changed. Selection controls passed 14/14 and repeated-ROM controls 10/10. From the command line, a repeated ROM on the archived logs of either suite exits with code 2 and prints no verdict, and `256` in a temporary copy of a recap log fails with the diagnostic above and no traceback. All 2,352 archive files match the coordinator's checksums and all 40 Continue receipts match their source saves.
+
+  The replay outputs, `verify.py`, `before.py` and the earlier judge it compares against are in `build/icefall-daycare/replay-range/` (untracked):
+
+  ```powershell
+  rtk proxy python -I -B build/icefall-daycare/replay-range/verify.py <fl6>
+  ```
+
+  ```powershell
+  rtk proxy python -I -B build/icefall-daycare/replay-range/before.py <fl6> build/icefall-daycare/replay-range/followup_common.before.py
+  ```
 
 - [x] **Four Island Day Care fence** — Recover a player sealed behind the Day Care Man. **Defensive fix reviewed 2026-12-27. No ordinary play was found that reaches the trap.**
 
@@ -1078,7 +1212,7 @@ The historical evidence below comes from EarthBrown's English FireRed 1.1 builds
   - An Egg that becomes ready while the player is on the map does not move him, and neither does continuing a save.
   - With him on (16,14), the gate tile cannot be reached from outside.
 
-  The trapped state was produced only by loading the map with the player on (16,14) through a game function. Stock and pre-fix EarthBrown then let the player walk north, after which every direction out was blocked: 56 tiles explored with button input, none leading south of the gate. Stock and pre-fix saves made there stay trapped. Fly or Teleport should still work from the pen (source inspection, not tested).
+  The trapped state was produced only by loading the map with the player on (16,14) through a game function. Stock and pre-fix EarthBrown then let the player walk north, after which every direction out was blocked: 56 tiles explored with button input, none leading south of the gate. Stock and pre-fix saves made there stay trapped on foot. Fly and Teleport both leave the pen on stock FireRed and LeafGreen (follow-up below).
 
   Change (`EARTHBROWN` only): `FreePlayerFromFourIslandDayCare` (`src/overworld.c`) runs after the map's transition script and when a save is continued. If the player is in the pen, or is on (16,13) or (16,14) while the man is stepped forward, he waits at (15,14) until the next map load. Otherwise nothing changes, so he still steps forward for an Egg. No map data, script, save layout, link or Pokémon record changes; the only value written is his existing saved template position.
 
@@ -1101,17 +1235,86 @@ The historical evidence below comes from EarthBrown's English FireRed 1.1 builds
   | Save made behind him, continued | Still trapped | Freed, from stock, pre-fix and fixed saves; save and reload again normal |
   | Map load on each of 91 walkable tiles around the fence, with and without an Egg | He never moves aside | Aside on the 55 pen tiles; with an Egg also on (16,13) and (16,14) |
 
-  Every continue in these runs played the Quest Log recap first (`CB2_EnterFieldFromQuestLog`). A continue with no recap (`CB2_ContinueSavedGame`) makes the same call (source inspection only).
+  Every continue in these runs played the Quest Log recap first (`CB2_EnterFieldFromQuestLog`). A continue with no recap (`CB2_ContinueSavedGame`) makes the same call (tested in the follow-up below).
 
-  Untested:
+  Untested (updated 2026-12-31, see the follow-up below):
 
-  - [ ] A continue with no Quest Log recap.
-  - [ ] Fly or Teleport out of the pen.
-  - [ ] Physical hardware, link play and Pal Park.
+  - [x] A continue with no Quest Log recap.
+  - [x] Fly and Teleport out of the pen.
+  - [ ] Reaching the trapped position in normal play: not shown.
+  - [ ] Physical hardware, Game Link Cable, Wireless Adapter and Pal Park.
 
   `run.py` swaps the autorun entry in mGBA's `qt.ini`; when another test is running, pass `--mgba` a private copy of the mGBA folder. The other regression suites were outside this focused run.
 
   Independent Codex review verified the ROM hashes and rechecked all 44 archived results from the two completed runs. Fresh mGBA checks covered Egg generation and normal Day Care visits on all three ROMs. Stock reproduced the forced trap. The archived main-tree build passed fresh checks for the forced map load and for continuing a trapped stock save, with the player walking out in both cases. Both Continue paths reach the guard by source inspection. FireRed 1.1 matched the repository checksum.
+
+  **FireLeaf follow-up (2026-12-31, reviewed by Codex on 2027-01-01).** No game code changed; in this repository the guard is built with `FIRELEAF_DEFINITIVE`. All 32 case/ROM results pass (mGBA 0.11.0), using the ROMs and ELFs listed in the Icefall Cave follow-up above.
+
+  The trapped position is **seeded**, not reached: a game function loads Four Island with the player on (16,14); the player then walks to (16,12) and saves from the Start menu. A waiting Egg is set by its flag. Retail of each version writes the fixtures, and retail (control) and Definitive continue them unchanged.
+
+  | Case | FireRed 1.1 | Definitive FireRed | LeafGreen 1.1 | Definitive LeafGreen |
+  | --- | --- | --- | --- | --- |
+  | `trapped-continue`: no recap (all four Quest Log scenes empty, `CB2_ContinueSavedGame`) | Trapped: man on (16,14), 56 tiles explored | Man on (15,14); player walks out to (12,15) | As FireRed 1.1 | As Definitive FireRed |
+  | `recap-continue`: with a recorded scene (`CB2_EnterFieldFromQuestLog`) | Trapped | Freed | Trapped | Freed |
+  | `front-continue`: ordinary save on (16,15) | Man stays; player moves | Same | Same | Same |
+  | `east-continue`: ordinary save on (18,12) | Man stays; player moves | Same | Same | Same |
+  | `fly` from (16,12) | Four Island (18,21); can walk | Same | Same | Same |
+  | `teleport` from (16,12) | Pallet Town (6,8); can walk | Same | Same | Same |
+
+  The other 8 of the 32 results are the retail fixtures themselves.
+
+  Fly needs a Pokémon that knows it, the Thunder Badge and an outdoor map; Teleport needs a Pokémon that knows it and an outdoor map. Four Island is a town, so neither is blocked. Teleport goes to the last healing place, which in this new-game fixture is Pallet Town. Recovery moves the Day Care Man, never the player, and runs during the load: on Definitive he has already stepped aside when either move is chosen from the pen. After flying back to Four Island he steps to (16,14) as usual. So a stock save trapped there can be recovered with either move.
+
+  Fixture flags: `0x828` (party), `0x822` (Thunder Badge), `0x846` and `0x89E` (Sevii map and Four Island), `0x266` (pending Egg), Four Island scene variable `0x4086` = 1; Pidgeot with Fly and Abra with Teleport. The recap fixture first records a won wild battle in Icefall Cave after `FLAG_SYS_GAME_CLEAR`; a visit to the Four Island Day Care records no scene, since the departed-location table (`src/field_specials.c`) lists only the Route 5 Day Care.
+
+  Evidence is in `<fl6>` (the archive named above). The final 32 results come from:
+
+  | Logs under `<fl6>` | Used for the final result | Queue record, kept as written |
+  | --- | --- | --- |
+  | `run-002/work/daycarefence` | 20 results: `fix-front`, `fix-east`, `trapped-continue`, `front-continue`, `east-continue`, `fly` | Failed: `recap-continue` and `teleport` on all four ROMs |
+  | `run-005/work/daycarefence` | 12 results: `fix-trapped`, `fix-recap`, `teleport`, `recap-continue`; supersedes the failures above | Passed |
+
+  `run-005` rebuilt the 4 `fix-trapped` and `fix-recap` fixtures, which had also passed in `run-002`; they are counted once, from `run-005`. `run-001` (failed) supplies no final evidence.
+
+  Script faults corrected (`run-001`, `run-002`): the party menu picked Summary instead of Fly or Teleport; Teleport's Yes was pressed while its question was printing; the recap fixture used the Day Care visit. One expected record list changed: the recap load was `ql_check`, `ql_field` and is now `ql_check`, `ql_begin`, `ql_field`, as every recap starts with `Task_BeginQuestLogPlayback`. No expected position, map or control changed.
+
+  A live run:
+
+  ```powershell
+  rtk proxy python tests/daycarefence/followup.py --roms-dir <roms> --workdir <new-folder>
+  ```
+
+  To replay the 32 results without an emulator:
+
+  ```powershell
+  rtk proxy python tests/daycarefence/followup.py --replay --workdir <fl6>/run-002/work/daycarefence --cases fix-front fix-east trapped-continue front-continue east-continue fly
+  ```
+
+  ```powershell
+  rtk proxy python tests/daycarefence/followup.py --replay --workdir <fl6>/run-005/work/daycarefence --cases fix-trapped fix-recap teleport recap-continue
+  ```
+
+  Replayed with the tightened judge described in the Icefall Cave entry:
+
+  | Game | Archived results as expected | Edited or mislabeled copies rejected | Badly formed copies rejected |
+  | --- | --- | --- | --- |
+  | FireRed | 16/16 | 441/441 | 813/813 |
+  | LeafGreen | 16/16 | 441/441 | 813/813 |
+
+  The 882 edited copies include each ROM's recap log judged as the no-recap load. With Icefall Cave, the replay gives 100/100 expected verdicts, 50 per game; 5,590/5,590 edited and 6,606/6,606 badly formed copies were rejected. `followup_controls.py` (above) covers the empty selection: fixture cases on Definitive ROMs alone are refused, while retail-only and mixed partial selections still list their pairs.
+
+  With the judge hardened on 2027-01-01 (Icefall Cave entry), the two commands above give:
+
+  | Day Care | Archived results as expected | Boundary copies rejected | Continue-evidence copies rejected |
+  | --- | --- | --- | --- |
+  | FireRed | 16/16 | 576/576 | 324/324 |
+  | LeafGreen | 16/16 | 576/576 | 324/324 |
+
+  Both suites together: 100 unique passing case/ROM pairs from 116 phase logs (40 of them Continue phases); 5,590/5,590 edited, 6,606/6,606 badly formed, 4,176/4,176 boundary and 1,080/1,080 Continue-evidence copies rejected; 14/14 selection and 10/10 repeated-ROM controls. All 2,352 archive files match the coordinator's checksums after the replay, and the failed queue records are unchanged.
+
+  With the scene byte range check (2027-01-01, Icefall Cave entry), the same two commands still give 16/16 expected verdicts per game, and add 144/144 rejected out-of-range copies and 48/48 `255` copies per game. Evidence is in `build/icefall-daycare/replay-range/` (`daycare-run-002.log`, `daycare-run-005.log`, `verify.log`).
+
+  The trapped position remains a seeded fixture; reaching it in ordinary play is not shown. Physical hardware, Game Link Cable, Wireless Adapter and Pal Park tests are pending.
 
 - [x] **Fishing-area lookup bounds** — Use the 10-slot fishing table bound for the Pokédex Area screen. **Reviewed 2026-12-27.**
 
