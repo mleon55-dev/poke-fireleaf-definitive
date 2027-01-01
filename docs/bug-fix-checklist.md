@@ -260,12 +260,173 @@ The historical evidence below comes from EarthBrown's English FireRed 1.1 builds
 
   - [ ] Two-console cable and Wireless Adapter battles, including Union Room.
   - [ ] Physical hardware.
-  - [ ] Flame Body and Poison Point, and Effect Spore's poison and paralysis (same code path, source inspection only).
-  - [ ] The opposing Pokémon attacking, doubles, trainer battles, and multi-hit moves called by Metronome or Sleep Talk.
+  - [ ] Flame Body and Poison Point, and Effect Spore's poison and paralysis (same code path, source inspection only). Run on FireLeaf in the follow-up below, not on EarthBrown.
+  - [ ] The opposing Pokémon attacking, doubles, trainer battles, and multi-hit moves called by Metronome or Sleep Talk. Run on FireLeaf in the follow-up below, not on EarthBrown.
 
   The other regression suites were outside this focused run.
 
   Independent Codex review confirmed that the link guard precedes the effect-byte write. A fresh mGBA run passed all 14 cases on fixed EarthBrown and stock FireRed 1.1, including all five link-flagged cases. The archived pre-fix ROM reproduced all four targeted leaks. The Double Kick screenshots show that the attacker still receives Static's paralysis and that the defender's PAR icon is gone on the fixed ROM. `rtk make earthbrown` passed and `rtk make compare_firered_rev1` reported `OK`.
+
+  **FireLeaf Definitive follow-up (2026-12-31, reviewed).** FireLeaf at `e292a981` has the fix under `FIRELEAF_DEFINITIVE`, and no gameplay code changed here. `tests/multistrike/run.py` and `multistrike_test.lua` were rewritten to compare retail FireRed and LeafGreen 1.1 with both Definitive builds, and `test_run.py` was added. The evidence above is EarthBrown's and is not counted here; its command and pre-fix ROM belong to the earlier harness. No pre-fix FireLeaf ROM was built, so retail 1.1 is the control that shows the bug.
+
+  Contact matrix (`fl1\run-001`): mGBA 0.11.0, one process per ROM, 28 cases each, 112 of 112 passed. For retail, a pass means the expected retail result appeared, leak included.
+
+  | ROM | Passed | ROM SHA-1 | ELF SHA-1 | Linked bytes |
+  | --- | --- | --- | --- | --- |
+  | `pokefirered_rev1` | 28/28 | `dd5945db9b930750cb39d00c84da8571feebf417` | `4041a9a0a485d0ccfa11809408f111891c619de8` | 15,403,808 |
+  | `pokefireleafdefinitive_firered` | 28/28 | `191b37030d2f436337865d1fbb7f9cb291425498` | `1f47bda38bde7451cdd8c85b697d8cc5d9c32ec3` | 15,403,808 |
+  | `pokeleafgreen_rev1` | 28/28 | `7862c67bdecbe21d1d69ce082ce34327e1c6ed5e` | `20d433a4941f3f620345fde5524ab825e8b0eddd` | 15,404,564 |
+  | `pokefireleafdefinitive_leafgreen` | 28/28 | `2cdba92f773c7d051a46b1f738b365c2a300d404` | `21574d35d32fa4c1689c11d68429ecb6034fae08` | 15,404,564 |
+
+  Every image is 16,777,216 bytes. The pairs come from the shared build of clean `e292a981`, whose `compare_firered_rev1` and `compare_leafgreen_rev1` steps passed.
+
+  Status is attacker / defender (the Ability holder) after the move. FireRed and LeafGreen agree.
+
+  | Case | Hits | Retail 1.1 | Definitive |
+  | --- | --- | --- | --- |
+  | `double`, `fury`, `triple`: Static on the last hit | 2, 5, 3 | PAR / PAR | PAR / none |
+  | `spore-sleep`: Effect Spore sleeps the attacker on hit 1 | 1 | SLP / SLP | SLP / none |
+  | `double-first`, `single` | 2, 1 | PAR / none | PAR / none |
+  | `no-static` | 2 | none / none | none / none |
+  | `synchronize` | 2 | PAR / PAR | PAR / PAR |
+  | `twineedle`: the move's own poison | 2 | none / PSN | none / PSN |
+  | `flame-natural`: Magmar; a Fire type cannot be burned | 2 | BRN / none | BRN / none |
+  | `flame-swap`: Skill Swap gives Pikachu Flame Body, then Rattata switches in | 2 | BRN / BRN | BRN / none |
+  | `poison-final`: Seadra's Poison Point | 2 | PSN / PSN | PSN / none |
+  | `spore-poison`: Shroomish's Effect Spore | 2 | PSN / PSN | PSN / none |
+  | `spore-para` | 2 | PAR / PAR | PAR / none |
+  | `flame-none`, `poison-none`, `spore-none`: no activation | 2 | none / none | none / none |
+  | `foe-attack`: wild Rattata (battler 1) hits the player's Seadra (0) | 2 | PSN / PSN | PSN / none |
+  | `trainer-double`: player's Rattata (battler 2) hits Seadra (3) | 2 | PSN / PSN | PSN / none |
+  | `trainer-double-foe`: foe's Rattata (battler 1) hits the player's Shroomish (2) | 2 | PAR / PAR | PAR / none |
+  | `metronome`: Clefairy's Metronome calls Double Kick on Shroomish | 2 | PAR / PAR | PAR / none |
+  | `sleeptalk`: sleeping Rattata's Sleep Talk calls Fury Swipes on Seadra | 5 | SLP / PSN | SLP / none |
+  | `link-double`, `link-fury` | 2, 5 | PAR / PAR | PAR / PAR |
+  | `link-spore-sleep` | 1 | SLP / SLP | SLP / SLP |
+  | `link-single` | 1 | PAR / none | PAR / none |
+  | `link-twineedle` | 2 | none / PSN | none / PSN |
+  | `link-poison-final` | 2 | PSN / PSN | PSN / PSN |
+
+  The partners in both trainer battles keep their status. `flame-natural` differs only in the pending effect byte at the final effect command (3 on retail, 0 on Definitive). `sleeptalk` can only show the defender leak, because the sleeping attacker cannot also be poisoned; its Poison Point activation is recorded without a message. The called moves are recorded as selected Metronome (118), resolved Double Kick (24), and selected Sleep Talk (214), resolved Fury Swipes (154), with attacker 0 and target 1. Both picks pass the normal checks: Double Kick is not on Metronome's forbidden list, and Fury Swipes is not one Sleep Talk refuses.
+
+  Each case records the status, HP, species and Ability of all four battlers, each hit, the Ability activation, the messages and the game-logic `Random()` callers, and continues to the next action menu (wild battles then run away). Definitive matches retail in the state before the move, every hit and the HP afterwards. In the 13 cases where retail's status reaches the defender, Definitive has one message fewer, and in `spore-sleep` also lacks the one `Random()` call for the defender's sleep turns. In all other cases, its `Random()` callers and messages match retail.
+
+  Fixture writes, and nothing else: `gRngValue` before the Pokémon are made (`0x5EED0001`) and before the battle (`0x1234ABCD`); `gRngValue` on entry to `Random()` to force no critical hit, full damage, accuracy, five-hit rolls, the Ability and effect rolls, the Metronome and Sleep Talk picks and the trainer AI's target in `trainer-double-foe`; the attacker's sleep counter for `sleeptalk`; the Twins' trainer entry in the emulator's ROM copy, pointed at a party in EWRAM; and `BATTLE_TYPE_LINK` in the `link-*` cases. The injected ranges (`0x0203FC00`, `0x0203FD00`, `0x0203FE00`) are above each ELF's EWRAM use.
+
+  Offline, as first run: `test_run.py` passed 10 of 10 (made-up logs, plus the launcher's stall, cleanup and settings restore), and replaying the unchanged archive passed 112 of 112 with 214 edited Definitive logs rejected. The tightened replay below supersedes it.
+
+  The live run used `run.py` SHA-1 `8102a8216df29456e8fe16f6c3215a08003519b4`, which ends mGBA after 180 seconds without a new log line, and its offline step ran 9 tests. The limit was lowered to 120 seconds, with a tenth test, just after the run had started. That change only affects a stalled run; this one had none. `source.patch` holds the harness as run.
+
+  **Tightened replay (2026-12-31, offline, reviewed).** No build, stub assembly or mGBA launch. The replay now:
+
+  - requires all 28 cases once each on all four ROMs, checked against the tracked case definitions and the run's `plan.json`, and rejects shortened, repeated or unknown lists and missing logs. A partial replay must name both `--roms` and `--scenarios`.
+  - requires exactly one `started|1` before the first scenario and one `done|1` after the last.
+  - checks the field count and numeric fields of each record, names the ROM, case, record and line of a malformed one, keeps judging the other cases and exits nonzero without a traceback. When a retail result is unusable, the Definitive comparison is reported as not run.
+
+  Replaying `fl1\run-001\work` passed 112 of 112: 28 on each ROM. Each game has 13 retail leaks that Definitive suppresses: `double`, `fury`, `triple`, `spore-sleep`, `flame-swap`, `poison-final`, `spore-poison`, `spore-para`, `foe-attack`, `trainer-double`, `trainer-double-foe`, `metronome` and `sleeptalk`. All 214 edited Definitive logs were rejected for the intended reason (42 status moved onto the defender, 56 battlers swapped, 4 without the called-move record, 56 without the after record, 56 without the done marker). The unchanged archive passed and all 45 altered copies of it were rejected for the intended reason. They cover shortened, repeated and unknown inventories, missing logs, missing or late `started|1`, `done|0`, early and repeated `done|1`, a non-numeric `hit` field and a truncated record, for both games. `test_run.py` passed 21 of 21. The original `run-001` and `replay-001` files (367) have the same SHA-256 before and after.
+
+  **Knockout, Substitute and Multi guard cases (2026-12-31, verified in `fl1\run-003`, reviewed).** Expected results were set from the source and retail behavior before the first run. Status is attacker / Ability holder.
+
+  | Case | What happens | Retail 1.1 | Definitive | Byte at final effect command (retail, Definitive) |
+  | --- | --- | --- | --- | --- |
+  | `ko-defender` | Double Kick; holder HP 20, 7, 0. Static passes on the knockout strike | PAR / none (fainted) | PAR / none (fainted) | 5, 0 |
+  | `roughskin-ko-early` | Fury Swipes; Rough Skin takes the attacker 9, 6, 3, 0, ending the move after 3 of 5 strikes, with no "Hit N" message | none / none | none / none | 0, 0 |
+  | `roughskin-ko-last` | Double Kick; attacker 6, 3, 0 on the last strike; "Hit 2 times!" still prints | none / none | none / none | 0, 0 |
+  | `sub-holds` | Double Kick into Electabuzz's Substitute (27, 20, 13); holder HP stays 81, no Ability roll | none / none | none / none | 0, 0 |
+  | `sub-holds-open` | Control: same holder and move, no Substitute; holder 108, 101, 94; Static activates | PAR / PAR | PAR / none | 5, 0 |
+  | `sub-breaks` | Fury Swipes; Substitute 20, 8, broken on strike 2; holder 61, 49, 37, 25 on strikes 3 to 5; Static rolls on those three and passes on the last | PAR / PAR | PAR / none | 5, 0 |
+  | `multi-double` | Rattata (battler 2) hits Seadra (3), Poison Point | PSN / PSN | PSN / PSN | 2, 2 |
+  | `multi-double-foe` | Foe Rattata (1) hits the player's Shroomish (2), Effect Spore | PAR / PAR | PAR / PAR | 5, 5 |
+
+  What each group shows:
+
+  - **Status fix:** `sub-holds-open` and `sub-breaks` leak on retail and not on Definitive. A fainted holder refuses a status, so its empty status proves nothing in `ko-defender`; the evidence there is the byte (5 on retail, 0 on Definitive) and retail's extra effect call, which Definitive does not make. Definitive otherwise matches retail's status, messages and `Random()` callers. The final effect command runs before the holder's faint sequence.
+  - **Safe termination only:** Rough Skin sets no effect byte, so the `roughskin-ko-*` cases say nothing about the fix. They check the contact damage, 0 HP, no further strike, the faint, the replacement, and that the battle continues until the player runs. Both builds match.
+  - **Local link guard:** the `multi-*` cases reach move end and the final effect command with battle flags `DOUBLE | LINK | MULTI` (`0x43`). Definitive keeps retail's leak, byte, status, partner status and `Random()` callers. The fixture sets `LINK` and `MULTI` on entry to `Cmd_moveend` and `Cmd_seteffectwithchance` while no controller command is pending, and clears them on entry to `PrepareBufferDataTransfer`, `Cmd_critcalc` and `HandleAction_ActionFinished`. This is not a Multi Battle or a link battle.
+
+  Further fixture writes in these cases: the party HP word of the holder (`ko-defender`) or attacker (`roughskin-ko-*`) before the battle.
+
+  | ROM | Expected | `run-002` | `run-003` | Offline replay of `run-003` |
+  | --- | --- | --- | --- | --- |
+  | `pokefirered_rev1` | 8 | 5 | 8 | 8 |
+  | `pokefireleafdefinitive_firered` | 8 | 5 | 8 | 8 |
+  | `pokeleafgreen_rev1` | 8 | 5 | 8 | 8 |
+  | `pokefireleafdefinitive_leafgreen` | 8 | 5 | 8 | 8 |
+
+  Both runs used the shared ROM and ELF pairs in the table above. `run-002` passed only 20 of 32 (5 of 8 per ROM) and is kept as a failed run. Both causes were in the harness. The judge expected the fainted attacker's 0 HP in the after record, but the replacement is already in by then. An extra setup call in `sub-breaks` shifted the RNG, so the Substitute broke later and Static never activated. The judge and that fixture were corrected, the expected statuses and totals were not changed, and no gameplay defect was found. The replay of `run-003` rejected all 188 edited Definitive logs for the intended reason, among them removed or contradicted knockout, Substitute and guard records, and all 45 altered archives. `run-003` used `run.py` SHA-1 `f97bb63010b43ca2d54d9f811cbde5424e32cb90` and `multistrike_test.lua` `44a6eb44b67d66f726c220fc883f4fbb772a94df`.
+
+  From the worktree (`--workdir` and `--controls-out` must be new or empty):
+
+  ```powershell
+  $queue = '..\poke-earthbrown-master\build\earthbrown-regression-queue\archive'
+  rtk proxy python -B tests/multistrike/test_run.py
+  rtk proxy python -B tests/multistrike/run.py --preflight --matrix followup --rom-dir $queue\fireleaf-shared\e292a9818\roms
+  rtk proxy python -B tests/multistrike/run.py --rom-dir $queue\fireleaf-shared\e292a9818\roms --workdir build\multistrike-followup\rerun --timeout 900
+  rtk proxy python -B tests/multistrike/run.py --matrix followup --rom-dir $queue\fireleaf-shared\e292a9818\roms --workdir build\multistrike-followup\rerun-followup --timeout 600
+  rtk proxy python -B tests/multistrike/run.py --replay $queue\fl1\run-001\work --controls-out build\multistrike-followup\controls
+  rtk proxy python -B tests/multistrike/run.py --matrix followup --replay $queue\fl1\run-003\work --controls-out build\multistrike-followup\controls-followup
+  ```
+
+  The two `--rom-dir` runs without `--preflight` start mGBA, so take the shared queue slot first. A replay reads the queue's `plan.json` beside the `work` folder; name another with `--plan`. Evidence is under that `archive` folder: `fl1\run-001`, `run-002` and `run-003` (plan, result, `source.patch`, and `work\` with the manifest, expectations, logs and screenshots), `fl1\replay-001`, and `fl1\replay-002` (follow-up `replay.log` and `controls\`, `contact\` for the 112-case replay, `test_run.log`). SHA-256:
+
+  - `fl1\run-001\work\manifest.json` (records each run log's hash): `a9029defdd3dd1a92ce7a9820b0e5c8659ce2fe3b3e5c50c06320ff251c3fc3e`
+  - `fl1\run-001\result.json`: `1644a328b2255e92f81f50c28d2eff1cf6692c515be432f38832ab9afc1d9ec5`
+  - `fl1\run-001\source.patch`: `92063ca89026537a787b54434012f498ca140dac631490c3aec01ab0ea48b404`
+  - `fl1\replay-001\replay.log`: `c3c994168970ca6074e622c888ad9ab9dd28d7b0cd058c363d819c0bd088353e`
+  - `fl1\run-002\result.json`: `31d398307f975a80dcdb2989de63ae620e2b80eea47c1cc5ee0a27fda5cecf6d`
+  - `fl1\run-003\work\manifest.json`: `2619736644dfa52f1d511551282d288d266152f7774a059e5c4135d9ac856a4c`
+  - `fl1\run-003\result.json`: `cede1d60de40406cc44144b3a3716f486dd8ad93fd958c04b527dc5325d8d5bb`
+  - `fl1\run-003\source.patch`: `82837af4f13bfe39447c29d583a753b17620dce728baa8c2e9b329890ca8c36f`
+  - `fl1\replay-002\replay.log`: `e909bf139e5913c6b0e273ef0f42f4be12e8a300421371ad8a6af42b1035d1c9`
+  - `fl1\replay-002\contact\replay.log`: `401a31da252eb7e0260c2f55d10ba3a9c8d9113033df49fff30f450234b8f306`
+  - `fl1\replay-002\test_run.log`: `bdd6cf7d57788cd42e7f93d8282a1409d313af425c4b19633e15053aa6883033`
+
+  **Knockout order and pinned evidence (2026-12-31, offline, reviewed).** No build, stub assembly, mGBA launch or queue slot, and no new ROM evidence. Only `run.py`, `test_run.py`, the new `fl1-archive.sha256` and `.gitattributes` in `tests/multistrike/`, and this entry changed.
+
+  The judge now keeps each record's line in the raw log and checks the sequence:
+
+  - `ko-defender`: every strike and the final effect command come before the defender's faint record, whose strike and final effect command counts (2 and 1) must equal the records before it. The after record and `end|1` follow.
+  - `roughskin-ko-early` and `roughskin-ko-last`: as observed in both games and builds, the attacker faints after the last contact damage and before the final effect command (counts 3 and 0, and 2 and 0). The replacement is recorded with the next action menu, after the after record, as a Snorlax with the positive HP that menu shows.
+
+  A replay is now verified unless `--unpinned` is given. Before judging, the plan, manifest, expectations, four logs, four function tables, the work folder's eight ROM and ELF copies and the eight shared files must match the tracked list by run, game and build (27 files per matrix; contact is `run-001`, follow-up is `run-003`, and `run-002` is not pinned). Any mismatch rejects the replay with nothing judged. `--unpinned` replays fresh output and labels it as not archived evidence.
+
+  - List: `tests/multistrike/fl1-archive.sha256`, 46 entries, SHA-256 `eb38d701834e4b71ccf38db4f1eee81a05b186ea8cf708e89f106f5ff22bd892`, which `run.py` pins. `-text` in `tests/multistrike/.gitattributes` keeps its bytes; a checkout through a temporary index with `core.autocrlf=true` gave the same hash. `--checksums` names another copy.
+  - Checked before pinning: every file of `run-001`, `run-002` and `run-003` matched the coordinator's `archive\coordinator\fl1-run-00N.sha256.json` (152, 72 and 72 files); manifests matched `result.json`; logs and ROM and ELF files matched the manifests and the shared `result.json`; and each function table equalled `arm-none-eabi-nm` of its shared ELF.
+
+  | ROM | Contact (`run-001`) | Follow-up (`run-003`) |
+  | --- | --- | --- |
+  | `pokefirered_rev1` | 28/28 | 8/8 |
+  | `pokefireleafdefinitive_firered` | 28/28 | 8/8 |
+  | `pokeleafgreen_rev1` | 28/28 | 8/8 |
+  | `pokefireleafdefinitive_leafgreen` | 28/28 | 8/8 |
+  | Total | 112/112 | 32/32 |
+
+  | Control | Contact | Follow-up | Diagnostic |
+  | --- | --- | --- | --- |
+  | Edited Definitive logs (gameplay judge) | 214/214 | 188/188 | the intended judge tag |
+  | Damaged archives (gameplay judge) | 45/45 | 45/45 | the intended archive or verdict reason |
+  | Moved records, retail and Definitive, both games | none | 12/12 | `[ko-order]` or `[replacement-order]` |
+  | Identity | 99/99 | 99/99 | `archive identity:`, or the list refused |
+
+  - Each moved-record control changes only the order, records the new log hash and runs an `--unpinned` replay, so the checksum list cannot hide the judge: exit 1, the edited case alone fails and the other 31 verdicts pass. For example, `[ko-order] the defender's faint (line 54) does not follow the final effect command (line 55)` and `[replacement-order] the replacement (line 91) does not follow the measured attack (line 92)`.
+  - Identity controls: 36 swaps (FireRed with LeafGreen and retail with Definitive, exchanged and each way, as the log alone, as log, function table and recomputed manifest hash, and as the ROM and ELF pair), each of the 27 files missing and altered, the other run's manifest and four logs, and four bad checksum lists (made from swapped files, one line removed, CRLF endings, missing). They change the bytes or digests read and call the replay's own checks. As a one-off check with an untracked script, real files were also swapped in a copy of `run-003` (FireRed with LeafGreen logs, tables and hashes; retail with Definitive FireRed the same way; and the two retail ROM copies): the command exited 1 each time.
+  - `test_run.py` passed 30 of 30: the 21 earlier tests, now replaying their made-up archives with `--unpinned` and with records in the script's order, and 9 for order, HP, verification, labelling and the tracked list.
+
+  ```powershell
+  $queue = '..\poke-earthbrown-master\build\earthbrown-regression-queue\archive'
+  rtk proxy python -B tests/multistrike/test_run.py
+  rtk proxy python -B tests/multistrike/run.py --replay $queue\fl1\run-001\work --controls-out build\multistrike-followup\tightened-replay\controls-contact
+  rtk proxy python -B tests/multistrike/run.py --matrix followup --replay $queue\fl1\run-003\work --controls-out build\multistrike-followup\tightened-replay\controls-followup
+  rtk proxy git diff --check
+  ```
+
+  The output of these runs is in `build\multistrike-followup\tightened-replay\` (`test_run.log`, `replay-contact.log`, `replay-followup.log` and the edited files), which Git ignores. Name new `--controls-out` folders to run them again.
+
+  Still open on FireLeaf:
+
+  - [ ] Two-console Game Link Cable and Wireless Adapter battles, including Union Room. The `link-*` and `multi-*` cases cover the guard locally only.
+  - [ ] Actual Multi Battles.
+  - [ ] Physical hardware and Pal Park.
 
 - [x] **Disobedience side effects** — Clear the selected move's pending effect and damage modifiers when a disobedient Pokémon uses another move. **Reviewed 2026-12-27.**
 

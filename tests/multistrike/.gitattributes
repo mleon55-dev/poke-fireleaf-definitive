@@ -1,0 +1,2 @@
+# The archive checksum list is pinned by its own SHA-256 (run.py), so keep its exact bytes.
+fl1-archive.sha256 -text
