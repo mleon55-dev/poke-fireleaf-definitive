@@ -17,18 +17,31 @@
 --   1  Chansey uses Memento and faints. The Hypno levels up; Jolteon is sent out.
 --   2  Hypno uses Splash. Jolteon attacks.
 --
--- Only setup (new game, party, battle start) calls game functions. Moves are
--- chosen from the battle menus and the foes use their own AI controller. Chance
+-- "switch-*" cases: a level 50 Snorlax holds the leveler's position and the
+-- Hypno waits in party slot 2. Turn 1 switches the Hypno in from the party menu;
+-- turns 2 and 3 are as above, without Amnesia. Jolteon uses Water Gun.
+-- "transform-*" cases: the leveler is a Ditto. Turn 1 it uses Transform on the
+-- Chansey, then uses the copied Splash. Jolteon (level 14) uses Water Gun.
+--
+-- Only setup (new game, party, battle start) calls game functions. Moves and the
+-- switch are chosen from the battle menus and the foes use their own AI controller. Chance
 -- rolls are decided by writing gRngValue as Random() is entered from a named
 -- function: the foe's target (the Hypno), no critical hit, full damage, accuracy
 -- passes, no added effect.
 --
--- Records, one per line. "tag" is "menuN" (each turn the player is asked to act)
--- or "lvlN" (the level up box for level N, just after the battle copy).
+-- Records, one per line. "tag" is "menuN" (each turn the player is asked to act),
+-- "lvlN" (the level up box for level N, just after the battle copy), "awardN"
+-- (the leveler's Nth Exp. Points command, before the party record changes),
+-- "switched" (switch-in effects) or "transformed" (just after the copy).
 --   party|tag|slot|level|exp|hp|maxHP|atk|def|speed|spatk|spdef
 --   battler|tag|battler|partyIndex|level|hp|maxHP|atk|def|speed|spatk|spdef|8 stages
 --   hit|attacker|target|move|attacker level|attacker spatk|target spdef|
 --       target spdef stage|damage
+--   picked|battler|party menu slot
+--   switch|battler|old party index|new party index|species|spdef|level
+--   transform|battler|target|party index|species|spdef|target spdef
+--   award|battler|party index|exp|N
+--   levelup|battler|party index
 --   done|1
 
 local MAILBOX, STUB, PARTY = 0x0203FC00, 0x0203FD00, 0x0203FE00 -- unused top of EWRAM
@@ -37,6 +50,8 @@ local S = CFG.sym
 
 local MACHAMP, CHANSEY, HYPNO, JOLTEON = 68, 113, 97, 135
 local BUBBLE_BEAM, AMNESIA, SPLASH, VITAL_THROW, MEMENTO = 61, 133, 150, 233, 262
+local SNORLAX, DITTO, WATER_GUN, TRANSFORM = 143, 132, 55, 144
+local NUM_TASKS, TASK_SIZE = 16, 0x28
 local FLAG_SYS_POKEMON_GET = 0x828
 local TRAINER_TWINS_ELI_ANNE, TRAINER_SIZE = 484, 0x28
 local TRAINER_MON_SIZE = 16 -- agbcc pads struct TrainerMonNoItemCustomMoves
@@ -56,8 +71,17 @@ local SCENARIOS = {
     ["singles-level"] = {at = 0, level = 10, singles = true},
     -- The battle is flagged as a link battle while the faint is handled.
     ["link-right"] = {at = 2, level = 10, link = true},
+    ["switch-left"] = {at = 0, level = 10, switch = true},
+    ["switch-right"] = {at = 2, level = 10, switch = true},
+    ["switch-right-nolevel"] = {at = 2, level = 30, switch = true},
+    ["transform-left"] = {at = 0, level = 10, transform = true},
+    ["transform-right"] = {at = 2, level = 10, transform = true},
+    ["transform-right-nolevel"] = {at = 2, level = 30, transform = true},
 }
 local scenario = assert(SCENARIOS[CFG.scenario], "unknown scenario")
+-- The leveler's party slot (index in gPlayerParty).
+local SLOT = scenario.switch and 2 or scenario.at // 2
+local LAST_SLOT = scenario.singles and 0 or scenario.switch and 2 or 1
 
 local out = assert(io.open(CFG.log, "w"))
 local function log(...)
@@ -101,7 +125,7 @@ local function experience(record)
 end
 
 local function snapshot(tag)
-    for slot = 0, scenario.singles and 0 or 1 do
+    for slot = 0, LAST_SLOT do
         local record = S.gPlayerParty + PARTY_MON_SIZE * slot
         local fields = {emu:read8(record + 84), experience(record)}
         for offset = 86, 98, 2 do fields[#fields + 1] = emu:read16(record + offset) end
@@ -141,8 +165,51 @@ local function roll(caller)
 end
 
 local battleStarted, hit, shownLevel = false, nil, 0
+local awards, leaving = 0, nil
+
+local function partyIndex(battler) return emu:read16(S.gBattlerPartyIndexes + 2 * battler) end
+
+-- Experience commands, level ups, switches and Transform, as the game performs them.
+local function transitionBreakpoints()
+    emu:setBreakpoint(function()
+        if not battleStarted or (emu:readRegister("r1") & 0xFF) ~= SLOT then return end
+        awards = awards + 1
+        log("award", emu:read8(S.gActiveBattler), SLOT, emu:readRegister("r2") & 0xFFFF, awards)
+        snapshot("award" .. awards)
+    end, S.BtlController_EmitExpUpdate)
+
+    -- Cmd_getexp calls this once per level, on the leveler's party record.
+    emu:setBreakpoint(function()
+        if not battleStarted or not within(emu:readRegister("lr") & ~1, CFG.getexp) then return end
+        local index = (emu:readRegister("r0") - S.gPlayerParty) // PARTY_MON_SIZE
+        log("levelup", emu:read8(S.gActiveBattler), index)
+    end, S.AdjustFriendship)
+
+    emu:setBreakpoint(function()
+        if not battleStarted then return end
+        local battler = emu:read8(S.gBattlerByTurnOrder + emu:read8(S.gCurrentTurnActionNumber))
+        if battler == 0 or battler == 2 then leaving = {battler, partyIndex(battler)} end
+    end, S.HandleAction_Switch)
+    emu:setBreakpoint(function()
+        if not leaving then return end
+        local battler, old = table.unpack(leaving)
+        leaving = nil
+        log("switch", battler, old, partyIndex(battler), emu:read16(mon(battler, 0)),
+            emu:read16(mon(battler, ATK + 8)), emu:read8(mon(battler, LEVEL)))
+        snapshot("switched")
+    end, S.Cmd_switchineffects)
+
+    emu:setBreakpoint(function()
+        if not battleStarted or not within(emu:readRegister("lr") & ~1, CFG.transform) then return end
+        local battler, target = emu:read8(S.gActiveBattler), emu:read8(S.gBattlerTarget)
+        log("transform", battler, target, partyIndex(battler), emu:read16(mon(battler, 0)),
+            emu:read16(mon(battler, ATK + 8)), emu:read16(mon(target, ATK + 8)))
+        snapshot("transformed")
+    end, S.BtlController_EmitResetActionMoveSelection)
+end
 
 local function setBreakpoints()
+    transitionBreakpoints()
     emu:setBreakpoint(function()
         if not battleStarted then return end
         local caller = emu:readRegister("lr") & ~1
@@ -180,7 +247,7 @@ local function setBreakpoints()
 
     -- The level up box opens right after the script's battle struct copy.
     emu:setBreakpoint(function()
-        local level = emu:read8(S.gPlayerParty + PARTY_MON_SIZE * (scenario.at // 2) + 84)
+        local level = emu:read8(S.gPlayerParty + PARTY_MON_SIZE * SLOT + 84)
         if level ~= shownLevel then
             shownLevel = level
             snapshot("lvl" .. level)
@@ -234,7 +301,10 @@ end
 
 -- Point the Twins at a two Pokemon custom moveset party held in EWRAM.
 local function patchTrainer()
-    local members = {{CHANSEY, 70, scenario.singles and MEMENTO or SPLASH}, {JOLTEON, 18, BUBBLE_BEAM}}
+    local jolteon = {JOLTEON, 18, BUBBLE_BEAM}
+    if scenario.switch then jolteon = {JOLTEON, 18, WATER_GUN} end
+    if scenario.transform then jolteon = {JOLTEON, 14, WATER_GUN} end
+    local members = {{CHANSEY, 70, scenario.singles and MEMENTO or SPLASH}, jolteon}
     for i, member in ipairs(members) do
         local at = PARTY + (i - 1) * TRAINER_MON_SIZE
         emu:write16(at, 0)
@@ -259,9 +329,11 @@ local function startBattle()
     call("FlagSet", FLAG_SYS_POKEMON_GET)
     call("ZeroPlayerPartyMons")
     local leveler = {HYPNO, scenario.level, {AMNESIA, SPLASH, 0, 0}}
+    if scenario.transform then leveler = {DITTO, scenario.level, {TRANSFORM, 0, 0, 0}} end
     local partner = {MACHAMP, 70, {VITAL_THROW, SPLASH, 0, 0}}
     local party = {}
-    party[scenario.at // 2 + 1] = leveler
+    party[SLOT + 1] = leveler
+    if scenario.switch then party[scenario.at // 2 + 1] = {SNORLAX, 50, {SPLASH, SPLASH, 0, 0}} end
     if not scenario.singles then party[2 - scenario.at // 2] = partner end
     for _, member in ipairs(party) do call("ScriptGiveMon", member[1], member[2], 0) end
     for slot, member in ipairs(party) do
@@ -318,6 +390,37 @@ local function chooseMove(battler, slot, target)
     press(A, 10)
 end
 
+local function findTask(name)
+    for i = 0, NUM_TASKS - 1 do
+        local task = S.gTasks + TASK_SIZE * i
+        if emu:read8(task + 4) == 1 and emu:read32(task) == S[name] + 1 then return true end
+    end
+    return false
+end
+
+-- POKEMON on the action menu, a reserve in the party menu, then SHIFT.
+local function chooseSwitch(battler, slot)
+    local function cursor() return emu:read8(S.gPartyMenu + 9) end
+    toActionMenu(battler)
+    press(LEFT) press(UP) press(DOWN) press(A)
+    waitFor("party menu", 900, function()
+        return isCb2("CB2_UpdatePartyMenu") and findTask("Task_HandleChooseMonInput")
+    end)
+    wait(30)
+    for _ = 1, 6 do
+        if cursor() == slot then break end
+        press(DOWN)
+    end
+    assert(cursor() == slot, "could not select the reserve")
+    log("picked", battler, cursor())
+    shot("party-menu")
+    press(A, 10)
+    waitFor("party selection window", 300, function() return findTask("Task_HandleSelectionMenuInput") end)
+    wait(20)
+    press(A, 10)
+    waitFor("battle screen", 900, function() return isCb2("BattleMainCB2") end)
+end
+
 local menus = 0
 local function turnMenu()
     toActionMenu(0)
@@ -331,7 +434,11 @@ local SPLASH_CHOICE = {slot = 1}
 local function turn(choices)
     for _, battler in ipairs({0, 2}) do
         local choice = choices[battler]
-        if choice then chooseMove(battler, choice.slot, choice.target) end
+        if choice and choice.switchTo then
+            chooseSwitch(battler, choice.switchTo)
+        elseif choice then
+            chooseMove(battler, choice.slot, choice.target)
+        end
     end
     wait(30)
 end
@@ -346,7 +453,10 @@ local function play()
         turnMenu()
         return
     end
-    turn({[me] = {slot = 0}, [partner] = SPLASH_CHOICE})
+    local opening = {slot = 0} -- Amnesia
+    if scenario.switch then opening = {switchTo = SLOT} end
+    if scenario.transform then opening = {slot = 0, target = 1} end
+    turn({[me] = opening, [partner] = SPLASH_CHOICE})
     turnMenu()
     turn({[me] = SPLASH_CHOICE, [partner] = {slot = 0, target = 1}})
     turnMenu()

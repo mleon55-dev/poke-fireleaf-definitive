@@ -1004,12 +1004,185 @@ The historical evidence below comes from EarthBrown's English FireRed 1.1 builds
 
   - [ ] Two-console cable and Wireless Adapter battles, including Union Room.
   - [ ] Physical hardware.
-  - [ ] A level up after switching, where the position holds a party slot other than 0 or 1.
-  - [ ] A transformed battler 2 that levels up. By source inspection its copied Sp. Def is now replaced by its own party value, as its other stats already are and as battler 0's are.
+  - [x] A level up after switching, where the position holds a party slot other than 0 or 1. Run in the FireLeaf follow-up below.
+  - [x] A transformed battler 2 that levels up. By source inspection its copied Sp. Def is now replaced by its own party value, as its other stats already are and as battler 0's are. Run in the FireLeaf follow-up below.
 
   The other regression suites were outside this focused run.
 
   Independent Codex review reran all six mGBA cases on each of the three archived ROMs with private emulator settings. All 18 passed. On stock and pre-fix EarthBrown, right-hand Hypno's battle Special Defense stayed at 28 after the party stat reached 37, and the next BubbleBeam dealt 11 damage. The fixed ROM used 37 and took 8 damage. The private EarthBrown ROMs differ by 24 bytes inside `Cmd_getexp`, and the stock ROM matches `firered_rev1.sha1`. The emulator link flag prevented experience gain on all three ROMs.
+
+  **FireLeaf Definitive follow-up (2026-12-31, reviewed).** Switching and Transform, on FireRed and LeafGreen. No unaddressed defect was found, and no game code changed.
+
+  EarthBrown-specific assumptions in the text above, which is left as written:
+
+  - "Change (`EARTHBROWN` only)": in this tree the guard in `Cmd_getexp` is `BUGFIX || FIRELEAF_DEFINITIVE`.
+  - The [compatibility guide](earthbrown-compatibility.md) link has no target here; the guide is [compatibility.md](compatibility.md).
+  - `rtk make earthbrown`, the `pokeearthbrown` paths in the command, the fixed and pre-fix SHA-1s and the 24-byte difference all belong to EarthBrown builds.
+  - It ran FireRed only. No pre-fix Definitive ROM was built for this follow-up; stock retail is the stale control.
+
+  Source `e292a98189f3f8da873d5d014653374d1073476a` with test-only changes: `tests/spdef/run.py`, `spdef_test.lua` and the new `replay.py`. ROMs and ELFs are the shared build of that revision, in which both `compare_firered_rev1` and `compare_leafgreen_rev1` reported `OK`. Every ROM is 16,777,216 bytes (linked: 15,403,808 FireRed, 15,404,564 LeafGreen).
+
+  | ROM | ROM SHA-1 | ELF SHA-1 |
+  | --- | --- | --- |
+  | `pokefirered_rev1` | `dd5945db9b930750cb39d00c84da8571feebf417` | `4041a9a0a485d0ccfa11809408f111891c619de8` |
+  | `pokeleafgreen_rev1` | `7862c67bdecbe21d1d69ce082ce34327e1c6ed5e` | `20d433a4941f3f620345fde5524ab825e8b0eddd` |
+  | `pokefireleafdefinitive_firered` | `191b37030d2f436337865d1fbb7f9cb291425498` | `1f47bda38bde7451cdd8c85b697d8cc5d9c32ec3` |
+  | `pokefireleafdefinitive_leafgreen` | `2cdba92f773c7d051a46b1f738b365c2a300d404` | `21574d35d32fa4c1689c11d68429ecb6034fae08` |
+
+  EWRAM ends at `0x0203FBB0` (stock) and `0x0203FBB4` (Definitive) in the matching ELFs, below the fixture at `0x0203FC00`-`0x0203FE20`.
+
+  New cases. Each starts a new game with no save file and uses the same setup shortcuts as above (game functions called from a stub, the Twins' table entry patched in the emulator's copy of the ROM, fixed RNG seeds, no critical hit, full damage). The switch, Transform, knockout and level up go through the battle menus and the normal game path.
+
+  - `switch-*`: a level 50 Snorlax holds the position and switches to a Hypno in party slot 2. Three party members share the Exp. Points (1,275 each). Jolteon is level 18 and uses Water Gun.
+  - `transform-*`: a Ditto transforms into the foe's Chansey, copying Sp. Def 152. Two share the Exp. Points (1,912 each). Jolteon is level 14 and uses Water Gun.
+  - `*-left` is the left-slot control (battler 0). `*-nolevel` is a level 30 battler 2 that gains Exp. Points without a level.
+
+  Values are identical on FireRed and LeafGreen. "Sp. Def" is the leveler's; "damage" is the Water Gun hit after the award.
+
+  | Case | Battler, party slot | Level | Party Sp. Def | Battle before award | Battle after: retail / Definitive | Damage: retail / Definitive |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | `switch-right` | 2, 2 | 10 to 13 | 28 to 34 | 28 | **28 (stale)** / 34 | 13 / 11 |
+  | `switch-left` | 0, 2 | 10 to 13 | 28 to 34 | 28 | 34 / 34 | 11 / 11 |
+  | `switch-right-nolevel` | 2, 2 | 30 | 74 | 74 | 74 / 74 | 6 / 6 |
+  | `transform-right` | 2, 1 | 10 to 14 | 14 to 18 | 152 (copied) | **152 (copy kept)** / 18 | 3 / 12 |
+  | `transform-left` | 0, 0 | 10 to 14 | 17 to 22 | 152 (copied) | 22 / 22 | 10 / 10 |
+  | `transform-right-nolevel` | 2, 1 | 30 | 34 | 152 (copied) | 152 / 152 | 3 / 3 |
+
+  **Gameplay difference to review:** in retail, a transformed right-hand Pokémon that levels up gets its own Attack, Defense, Speed and Sp. Atk back but keeps the copied Sp. Def. Definitive also restores its own Sp. Def, as retail does on the left, so here it takes 12 damage instead of 3. This follows from the existing fix.
+
+  The six earlier cases also passed on both games. `level-right` matched the values above: Sp. Def 28 to 37, retail stays at 28, BubbleBeam 11 against 8.
+
+  Results (mGBA 0.11.0, private portable copy, one process at a time through the shared queue):
+
+  - Live: 48 of 48 passed (12 cases, stock and Definitive, both games).
+  - Replay of the unchanged logs: 48 of 48 passed. Damaged copies: 166 of 166 rejected for the stated reason (83 per game). They leave Sp. Def stale, substitute the lead's or partner's value, remove or reorder the switch or Transform record, remove the award or level up records, change the value too early or refresh without a level, and judge one build's log as the other's.
+  - `run-001` is marked failed. Its live steps passed, but its FireRed replay reported one missed control: the older `level-right` judge rejected the substituted value as "stale Special Defense is 145", a phrase `replay.py` did not accept. After adding that phrase, `replay.py` was rerun on the same logs outside the queue (no emulator), giving the replay totals above. `run.py` and the Lua script did not change.
+
+  Archives are under `C:\Users\Michael\Documents\poke-earthbrown-master\build\earthbrown-regression-queue\archive`: `fl4\run-001` (plan, result, source patch, ROMs, logs, screenshots), `fl4\replay-002` (replay log and script) and `fireleaf-shared\e292a9818` (build and comparison logs).
+
+  Replay, from this tree (reads the logs only):
+
+  ```powershell
+  $a = "C:\Users\Michael\Documents\poke-earthbrown-master\build\earthbrown-regression-queue\archive\fl4\run-001"; python tests/spdef/replay.py "$a\work-firered" "$a\work-leafgreen"
+  ```
+
+  Live rerun for FireRed (needs the shared mGBA slot; for LeafGreen change both ROM names and the work folder):
+
+  ```powershell
+  $a = "C:\Users\Michael\Documents\poke-earthbrown-master\build\earthbrown-regression-queue\archive\fl4\run-001"; python tests/spdef/run.py --mgba "$a\mgba\mGBA.exe" --workdir build/spdef-test/rerun-firered --stock "$a\roms\pokefirered_rev1" --fixed "$a\roms\pokefireleafdefinitive_firered" --timeout 180
+  ```
+
+  **Completion and record checks (2026-12-31, reviewed).** Test code only: `tests/spdef/run.py` and `replay.py` changed after `run-001`; the Lua script, game code and ROMs did not. No ROM was built, no stub assembled and mGBA was not started.
+
+  The earlier verdict accepted `done|0`, a repeated `done|1` and a missing `started`, and a nonnumeric `hit` field raised `ValueError`. The live run, `--replay` and `replay.py` now share one verdict (`assess` in `run.py`):
+
+  - `started|1` must be the first line and `done|1` the last, each once. Any `error` record fails.
+  - Every record must be a known kind with its field count and numeric fields. A second `party` or `battler` record for the same tag and slot fails; repeated `levelup`, `hit`, `award` and `linkflag` records are still allowed.
+  - A failure names the game, build and case, and the line where one is at fault. A missing record is reported without a traceback and the other cases are still judged.
+  - If a stock log cannot be judged, the Definitive verdict for that case fails with `stock comparison not run`.
+
+  The switch, Transform, award, level up and damage assertions are unchanged.
+
+  Offline replay of the `fl4\run-001` logs. This is a separate result: `run-001` itself stays recorded as failed.
+
+  | | FireRed | LeafGreen |
+  | --- | --- | --- |
+  | Unchanged logs (12 cases, stock and Definitive) | 24/24 | 24/24 |
+  | Existing damaged copies, rejected for the stated reason | 83/83 | 83/83 |
+  | New broken logs (12 edits on each of the 24 logs), rejected for that reason alone | 288/288 | 288/288 |
+  | Verdicts as expected in two scratch copies holding damaged logs | 48/48 | 48/48 |
+  | `run.py --replay` | 24/24 | 24/24 |
+
+  - The 24 verdicts per game cover the switch-in, Transform, left-slot and no-level cases. The replay and existing control lines are identical to `fl4\replay-002`'s apart from the added game name.
+  - The 12 new edits: no `started`, no `done`, two of each, `started|0`, `done|0`, the two markers exchanged, a logged error, a nonnumeric `hit` field, a cut short `battler` record, a wrong duplicate `battler` record ahead of the real one and removed `party` records.
+  - SHA-256 of the 63 log, JSON, script and patch files under `fl4`, including all `run.log` files, was the same before and after.
+
+  Evidence is in `C:\Users\Michael\Documents\fireleaf-doubles-spdef\build\spdef-test\replay-003` (ignored by git): `replay.log`, `run-replay-firered.log`, `run-replay-leafgreen.log`, the two scripts as run and `archive-sha256-before.txt` / `-after.txt`.
+
+  The `replay.py` command above repeats the controls. The live verdict on the stored logs:
+
+  ```powershell
+  $a = "C:\Users\Michael\Documents\poke-earthbrown-master\build\earthbrown-regression-queue\archive\fl4\run-001"; python -B tests/spdef/run.py --replay --workdir "$a\work-firered"
+  ```
+
+  ```powershell
+  $a = "C:\Users\Michael\Documents\poke-earthbrown-master\build\earthbrown-regression-queue\archive\fl4\run-001"; python -B tests/spdef/run.py --replay --workdir "$a\work-leafgreen" --stock pokeleafgreen_rev1 --fixed pokefireleafdefinitive_leafgreen
+  ```
+
+  Not run: a live mGBA pass with the changed `run.py`, so its new end-of-run wait has not been exercised against a running emulator.
+
+  Still pending: two-console cable and Wireless Adapter battles, physical hardware and Pal Park. Switch and Transform were not combined, only Sp. Def-changing level ups from level 10 were run, and no other moves that change the battle copy (such as Role Play or Skill Swap) were checked with a level up.
+
+  **Replay hardening (2027-01-01, reviewed).** Test code only: `tests/spdef/run.py` and `replay.py`. The Lua script, game code and ROMs did not change. No ROM was built, no stub assembled and mGBA was not started. Only the archived `fl4\run-001` logs were read.
+
+  Three review gaps, each reproduced on both games before the fix:
+
+  - Moving the final Water Gun hit ahead of the first Exp. award in `switch-right` or `transform-right` still passed. Now the last attack must come after every `award` and `levelup` record, every `awardN` and `lvlN` snapshot and the menu snapshot before it (`menu3`; `menu2` in singles), and those must be present. No-level cases need the award and menu records. `link-right` needs every `linkflag` record and `menu3`. This applies to all 12 cases.
+  - A well-formed stock `level-right` log with the stale Sp. Def at 27 failed, but its Definitive case passed against it. Definitive is now compared only with a stock log whose own verdict passed; otherwise it reports `stock comparison not run` and the run exits nonzero. This replaces the narrower "cannot be judged" rule above.
+  - A 5,000-digit battler ID raised `ValueError`. Syntax, length and range are now checked before any `int()`, and the failure names the record and line. Ranges: battler 0-3, party slot 0-5, stat stages 0-12, link flag 0-2, damage -65535 to 65535, otherwise the 8, 16 or 32 bits that `spdef_test.lua` reads.
+
+  Two limits found while checking those fixes, closed the same day:
+
+  - A last attack moved after `menu4` still passed. It must now also come before the menu snapshot that follows it (`menu4`; `menu3` in singles).
+  - The verdict did not judge every snapshot: of 27,454 one-off edits per game, a log's own verdict accepted 8,681, and 32 of the stock ones also passed Definitive. The snapshots must now be the case's own, in order. Each record must equal the one before it after the damage, Exp. Points, level up, switch, Transform or stat change in between; the first is checked against the fixture. The verdict also checks every `award` and `levelup` record and the foe's battler, level and Sp. Atk in every `hit`. The stats a level up gives are read from the log, and battle stats must match the party record as before. When the last attack is out of place, only the order is reported and the snapshot chain is not judged.
+
+  Offline results on the `fl4\run-001` logs. `run-001` itself stays recorded as failed.
+
+  | | FireRed | LeafGreen |
+  | --- | --- | --- |
+  | Unchanged logs | 24/24 | 24/24 |
+  | Existing damaged copies | 83/83 | 83/83 |
+  | Existing malformed logs | 288/288 | 288/288 |
+  | Existing isolation verdicts | 48/48 | 48/48 |
+  | New: last attack moved, rejected for that reason alone | 126/126 | 126/126 |
+  | New: bad numeric values, rejected for that reason alone | 4,264/4,264 | 4,264/4,264 |
+  | New: values at each end of a range, accepted by the format check | 2,132/2,132 | 2,132/2,132 |
+  | New: one-off edits and removed snapshots, rejected by the log's own verdict | 27,694/27,694 | 27,694/27,694 |
+  | New: stock logs wrong after the level up fail and leave the comparison not run | 12/12 | 12/12 |
+  | New: the same with only the `award2` snapshot wrong (cases with a level up) | 7/7 | 7/7 |
+  | New: isolation verdicts beside wrong stock logs | 48/48 | 48/48 |
+  | New: isolation verdicts beside oversized values | 48/48 | 48/48 |
+  | `run.py --replay` | 24/24 | 24/24 |
+
+  - The 126 moved-attack copies are 78 with it ahead of evidence and 48 with it inside or past the following menu. They include all of these for `switch-right` and `transform-right` on stock and Definitive.
+  - The bad values are 5,000 digits, 5,000 digits plus a letter and one past each end of the range, in every numeric field of the first record of each kind in each log.
+  - The one-off copies change each numeric field of each record by one, lower and higher, or remove one whole snapshot.
+  - The existing verdict, control, malformed-log and isolation lines are identical to those from the scripts as they were before these changes.
+  - The four `fl4\run-001\smoke` logs, not used to write the snapshot chain, pass.
+  - With one fix removed at a time from a scratch copy (FireRed logs), its controls fail. Without the order checks 0/126 moved attacks are caught, and without only the following-menu check 78/126. Without the snapshot chain 10,373/27,694 one-off copies and 0/7 `award2` logs are caught. With failed stock logs reused, 0/12 and 0/7 wrong stock logs are caught. Without the range check `replay.py` stops on the `ValueError`.
+  - All 477 files under `fl4\run-001` match the coordinator's `fl4-run-001.sha256.json` after the runs.
+
+  Evidence is in `C:\Users\Michael\Documents\fireleaf-doubles-spdef\build\spdef-test\replay-005` (ignored by git): the three replay logs, the scripts as run, `mutate.log`, `original.log` (the five reported edits through `run.py --replay`), `sweep.log`, `limits.log` and `manifest-check.txt`. `replay-004` holds the run before the two limits were closed.
+
+  Commands, from this tree. `replay.py` takes about a minute and a half for both games.
+
+  ```powershell
+  $a = "C:\Users\Michael\Documents\poke-earthbrown-master\build\earthbrown-regression-queue\archive\fl4\run-001"; python -B tests/spdef/replay.py "$a\work-firered" "$a\work-leafgreen"
+  ```
+
+  ```powershell
+  $a = "C:\Users\Michael\Documents\poke-earthbrown-master\build\earthbrown-regression-queue\archive\fl4\run-001"; python -B tests/spdef/run.py --replay --workdir "$a\work-firered" --stock pokefirered_rev1 --fixed pokefireleafdefinitive_firered
+  ```
+
+  ```powershell
+  $a = "C:\Users\Michael\Documents\poke-earthbrown-master\build\earthbrown-regression-queue\archive\fl4\run-001"; python -B tests/spdef/run.py --replay --workdir "$a\work-leafgreen" --stock pokeleafgreen_rev1 --fixed pokefireleafdefinitive_leafgreen
+  ```
+
+  ```powershell
+  $q = "C:\Users\Michael\Documents\poke-earthbrown-master\build\earthbrown-regression-queue\archive"; python -I -B build/spdef-test/replay-005/check_manifest.py "$q\coordinator\fl4-run-001.sha256.json" "$q\fl4\run-001"
+  ```
+
+  ```powershell
+  git diff --check
+  ```
+
+  Remaining limits:
+
+  - A stock log's own verdict still accepts some edits that the one-off copies do not make. The same higher Attack in every record after the last level up passes it, as does a `levelup` record moved ahead of the first award. In both tests the Definitive comparison then failed. Matching edits to both stock and Definitive logs can pass; the paired comparison is not an independent absolute stat or event-order oracle.
+  - The fixture's Exp. amounts and foe values are written into `run.py`, so a change to the fixture has to update them.
+  - Ranges are what the log can hold, not what the game can produce.
+  - The changed `run.py` has not had a live mGBA pass.
+  - Physical hardware, Game Link Cable, Wireless Adapter and Pal Park testing are still pending.
 
 - [x] **Icefall Cave cracked ice** — Review interrupted ice movement and verify navigation after encounters. **Reviewed and closed as not reproduced (2026-12-27).**
 
