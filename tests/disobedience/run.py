@@ -8,6 +8,12 @@ away. The fixture and roll setup are described in disobedience_test.lua.
 
 State is read as the player's move finishes (HandleAction_ActionFinished).
 
+A log counts as evidence only if it is complete and well formed: "started|1"
+first, "end|4" and "done|1" last, exactly one "after" record between them, no
+logged error and no malformed record. A log that fails this fails its own
+verdict and every comparison that needs it; other cases are still judged.
+replay_archive.py judges saved logs through the same verdict().
+
 Stock is the control and is expected to show the bug: when a disobedient Pokemon
 uses a random move instead, the move actually used can pick up what the selected
 move's script had already set: its side effect, damage multiplier, power, type, or
@@ -56,6 +62,12 @@ MOVES = {TACKLE: "TACKLE", DOUBLE_EDGE: "DOUBLE-EDGE", POISON_STING: "POISON STI
 
 AFTER = """move chosen status0 status1 hp0 hp1 atk0 def0 spatk0 atk1 def1 spatk1 pp_chosen pp_other""".split()
 CLEAR = (0, 1, 0, 0, 0)  # nothing pending: effect, multiplier, power, type, markers
+
+# Fields of each record disobedience_test.lua writes. An "error" message is free text.
+FIELDS = {"started": 1, "menu": 4, "msg": 2, "rand": 3, "gate": 3, "jump": 6, "hit": 5,
+          "effect": 2, "after": len(AFTER), "end": 1, "done": 1}
+NUMBER = re.compile(r"-?[0-9]+")
+ADDRESS = re.compile(r"[0-9a-f]{8}")
 
 # What the player's Pokemon did, and every change its turn should leave on either
 # side. "0" is the attacker, "1" the foe; "recoil" and "hurt" are attacker HP loss.
@@ -168,6 +180,66 @@ def parse(log, functions=()):
         else:
             result[kind] = "|".join(fields)
     return result
+
+
+def defects(log, label):
+    """Why the log of the run named label cannot be used as evidence. The live
+    runner and the saved-log judge both apply this, before parse()."""
+    try:
+        lines = log.read_text(errors="replace").splitlines()
+    except FileNotFoundError:
+        return [f"{label}: missing log: the script never ran"]
+    except OSError as error:
+        return [f"{label}: cannot read the log: {error.strerror}"]
+    if not lines:
+        return [f"{label}: empty log: the script never ran"]
+    problems, found = [], {"started": [], "after": [], "end": [], "done": []}
+    for number, line in enumerate(lines, 1):
+        kind, *values = line.split("|")
+        where = f"{label} line {number}"
+        if kind == "error":
+            problems.append(f"{where}: logged error: {'|'.join(values)}")
+            continue
+        if kind not in FIELDS:
+            problems.append(f"{where}: unknown record {kind!r}")
+            continue
+        if kind in found:
+            found[kind].append((number, values))
+        if len(values) != FIELDS[kind]:
+            problems.append(f"{where}: {kind} record has {len(values)} fields, wanted {FIELDS[kind]}")
+            continue
+        if kind == "msg":
+            numbers = values[:1]
+        elif kind == "rand":  # phase, caller address, forced value or "-"
+            numbers = [values[0]] + ([] if values[2] == "-" else [values[2]])
+            if not ADDRESS.fullmatch(values[1]):
+                problems.append(f"{where}: rand caller {values[1]!r} is not an address")
+        else:
+            numbers = values
+        if not all(map(NUMBER.fullmatch, numbers)):
+            problems.append(f"{where}: {kind} record has a field that is not a number: {line!r}")
+    for kind, records in found.items():
+        if len(records) != 1:
+            at = f" (lines {', '.join(str(n) for n, _ in records)})" if records else ""
+            problems.append(f"{label}: {len(records)} {kind} records, wanted 1{at}")
+    for kind, wanted in (("started", "1"), ("end", str(RAN)), ("done", "1")):
+        for number, values in found[kind] if len(found[kind]) == 1 else []:
+            if values != [wanted]:
+                problems.append(f"{label} line {number}: {'|'.join([kind, *values])}, wanted {kind}|{wanted}")
+    if any(len(records) != 1 for records in found.values()):
+        return problems
+    order = [records[0][0] for records in found.values()]  # started, after, end, done
+    started, _, end, done = order
+    if order != sorted(order):
+        problems.append(f"{label}: started, after, end and done are out of order (lines {order})")
+        return problems
+    if started != 1:
+        problems.append(f"{label} line {started}: started is not the first record")
+    if done != len(lines):
+        problems.append(f"{label} line {done}: done is not the last record (line {len(lines)})")
+    if end != done - 1:
+        problems.append(f"{label} line {end}: end is not immediately before done (line {done})")
+    return problems
 
 
 def move_messages(seen):
@@ -297,7 +369,37 @@ def compare(kind, scenario, seen, stock):
     return problems
 
 
+def verdict(kind, scenario, log, functions, stock, game=None):
+    """(problems, detail, records or None) for one run's log. stock maps each case
+    to its stock run's records. A log that cannot be used gives no records; it
+    fails its own run and every comparison that needs it."""
+    def named(build, case):
+        return "-".join(part for part in (build, game, case) if part)
+
+    label, detail, seen = named(kind, scenario), "", None
+    problems = defects(log, label)
+    if not problems:
+        try:
+            seen = parse(log, functions)
+            problems, detail = judge(kind, scenario, seen)
+        except (KeyError, IndexError, ValueError, TypeError, OSError) as error:
+            problems, seen = [f"{label}: the judge could not read the records: {error!r}"], None
+    if kind != "stock":
+        needed = [scenario] + ([LEAKS[scenario][0]] if scenario in LEAKS else [])
+        unusable = [case for case in needed if stock.get(case) is None]
+        if unusable:
+            problems += [f"comparison with {named('stock', case)} could not run: that log is unusable"
+                         for case in unusable]
+        elif seen is not None:
+            try:
+                problems += compare(kind, scenario, seen, stock)
+            except (KeyError, IndexError, ValueError, TypeError) as error:
+                problems.append(f"{label}: the comparison could not read the records: {error!r}")
+    return problems, detail, seen
+
+
 def run(args, work, label, rom, scenario, stub, syms):
+    """Run one case in mGBA and return its log's path."""
     sym, functions = syms
     folder = work / f"{label}-{scenario}"
     shutil.rmtree(folder, ignore_errors=True)
@@ -321,7 +423,9 @@ def run(args, work, label, rom, scenario, stub, syms):
         process = subprocess.Popen(command + [str(path)])
         try:
             deadline = time.time() + args.timeout
-            while time.time() < deadline and process.poll() is None and "done" not in parse(log):
+            while time.time() < deadline and process.poll() is None:
+                if log.exists() and re.search(r"^done\|.*\n", log.read_text(errors="replace"), re.M):
+                    break  # defects() decides whether the run is good
                 time.sleep(0.5)
         finally:
             if process.poll() is None:
@@ -332,12 +436,7 @@ def run(args, work, label, rom, scenario, stub, syms):
             settings.unlink(missing_ok=True)
         else:
             settings.write_bytes(saved)
-    seen = parse(log, functions)
-    if "error" in seen or "done" not in seen:
-        reason = seen.get("error") or ("script ran but did not finish" if "started" in seen else "script never ran")
-        return [f"{reason} (see {log})"], "", None
-    problems, detail = judge(label, scenario, seen)
-    return problems, detail, seen
+    return log
 
 
 def main():
@@ -372,16 +471,18 @@ def main():
     for scenario in scenarios:
         for label, rom in roms.items():
             try:
-                problems, detail, seen = run(args, work, label, rom, scenario, stub, tables[label])
-                if label == "stock":
-                    stock[scenario] = seen
-                elif seen:
-                    problems = problems + compare(label, scenario, seen, stock)
+                log = run(args, work, label, rom, scenario, stub, tables[label])
             except (OSError, ValueError, KeyError, IndexError) as error:
                 problems, detail = [repr(error)], ""
+            else:
+                problems, detail, seen = verdict(label, scenario, log, tables[label][1], stock)
+                if label == "stock":
+                    stock[scenario] = seen
+                if seen is None:
+                    problems.append(f"see {log}")
             failed[label] += bool(problems)
-            verdict = "FAIL: " + "; ".join(problems) if problems else "PASS"
-            print(f"{scenario:<19} {label:<6} {detail}  {verdict}", flush=True)
+            outcome = "FAIL: " + "; ".join(problems) if problems else "PASS"
+            print(f"{scenario:<19} {label:<6} {detail}  {outcome}", flush=True)
     for label, count in failed.items():
         print(f"{label} ({roms[label]}): {len(scenarios) - count}/{len(scenarios)} passed")
     sys.exit(1 if any(failed.values()) else 0)

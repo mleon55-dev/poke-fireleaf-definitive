@@ -1,0 +1,2 @@
+# The archive manifest is pinned by its own SHA-256 (replay_archive.py), so keep its exact bytes.
+fl2-archive.sha256 -text

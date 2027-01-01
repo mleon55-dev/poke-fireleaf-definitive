@@ -494,13 +494,196 @@ The historical evidence below comes from EarthBrown's English FireRed 1.1 builds
 
   - [ ] Two-console cable and Wireless Adapter battles, including Union Room.
   - [ ] Physical hardware.
-  - [ ] Stomp, Revenge, SmellingSalt, Twister, Thunder, Sky Uppercut and Whirlpool as the selected move (same state as the tested cases, source inspection only).
-  - [ ] Ignoring orders while asleep with Snore or Sleep Talk selected (that branch is unchanged).
-  - [ ] Doubles and trainer battles, and a replacement that is a two-turn, multi-hit or calling move.
+  - [x] Stomp, Revenge, SmellingSalt, Twister, Thunder, Sky Uppercut and Whirlpool as the selected move. FireLeaf Definitive only, in the follow-up below; not run on EarthBrown.
+  - [x] Ignoring orders while asleep with Snore or Sleep Talk selected. FireLeaf Definitive only, in the follow-up below; not run on EarthBrown.
+  - [x] Doubles and trainer battles, and a replacement that is a two-turn, multi-hit or calling (Metronome) move. FireLeaf Definitive only, in the follow-up below; not run on EarthBrown.
 
   The other regression suites were outside this focused run.
 
   Independent Codex review rechecked all 93 archived mGBA logs against the harness assertions and verified the ROM hashes for each run. Fresh mGBA runs passed 18 cases per ROM, including the reference cases, the effect and damage modifier leaks, replacement effects, and the link flag controls for Overheat and Gust. Stock and pre-fix EarthBrown reproduced the expected leaks. The compiled link and Poké Dude guard returns before every new write. `rtk make earthbrown` passed and `rtk make compare_firered_rev1` reported `OK`.
+
+  **FireLeaf follow-up (2026-12-31, reviewed).** The text above records EarthBrown. FireLeaf Definitive compiles the same six resets under `FIRELEAF_DEFINITIVE` (`src/battle_util.c`, random-move branch of `IsMonDisobedient`). No gameplay source changed for this follow-up, and no new defect was found. Source: `origin/main` `e292a98189f3f8da873d5d014653374d1073476a` on `test/disobedience-followup`, mGBA 0.11.0. New files: `tests/disobedience/followup.py`, `followup_test.lua`, `test_followup_replay.py`, `test_followup_cleanup.py`, `replay_archive.py`, `test_archive_controls.py`, `fl2-archive.sha256` and `.gitattributes`. Changed: `run.py` (log validation only; its cases and verdict rules are the same).
+
+  Per-ROM verdicts. Each version ran 70 cases on its retail 1.1 control and on Definitive (140 verdicts).
+
+  | ROM | Full run, live | Rerun of the 2 cases that failed, live | Saved logs judged again, not live |
+  | --- | --- | --- | --- |
+  | FireRed 1.1 | 69/70 (`run-002`) | 2/2 (`run-004`) | 70/70 |
+  | Definitive FireRed | 68/70 (`run-002`) | 2/2 (`run-004`) | 70/70 |
+  | LeafGreen 1.1 | 69/70 (`run-003`) | 2/2 (`run-005`) | 70/70 |
+  | Definitive LeafGreen | 68/70 (`run-003`) | 2/2 (`run-005`) | 70/70 |
+
+  All six live failures were faults in the test's expectations, explained under "Changed expectations" below. `run-002` and `run-003` are kept as they ran. FireRed and LeafGreen gave the same one-line summary for every case.
+
+  Fixture and setup shortcuts (details at the top of `followup_test.lua`): one new game per ROM, saved as an emulator state; the party is built with `ScriptGiveMon` and the disobedient Pokémon's Trainer name is changed; the Youngster Ben (singles) or Twins (doubles) table entry is patched in the emulator's copy of the ROM to read a custom party from EWRAM; HP and max HP are set to 500 and any starting status is written at the first menu. `Random()` is forced by caller: the obedience rolls, the target, Metronome's move, Sleep Talk's slot, 3 hits, no critical hit, full damage, accuracy, effect chance, paralysis and contact Abilities. Moves are chosen from the ordinary battle menus.
+
+  Where the selected move arms something, the case has a `ref-*` partner that selects a move arming nothing. At the jump to the replacement, stock still holds the armed effect byte, multiplier and out-of-reach markers, and Definitive holds none. Definitive must then match stock's `ref-*` run in the attacker's actions: hits, targets, HP, status, messages and `Random()` callers.
+
+  | Selected move (armed effect / multiplier / marker) | Replacement | FireRed and LeafGreen 1.1 | Definitive (same as `ref-*`) |
+  | --- | --- | --- | --- |
+  | Stomp (flinch, x2) | Quick Attack | 28 damage, x2 | 14 |
+  | Revenge (x2) | Karate Chop | 51 | 25 |
+  | SmellingSalt (remove paralysis, x2) | Tackle | 20 | 10 |
+  | Twister (flinch, x2, airborne) | Slam at a flying foe | hits for 36 | misses |
+  | Thunder (paralysis, airborne) | Slam at a flying foe | hits for 16 and paralyzes | misses |
+  | Sky Uppercut (airborne) | Tackle at a flying foe | hits for 19 | misses |
+  | Whirlpool (trap, x2, underwater) | Water Gun at a diving foe | hits for 18 | misses |
+  | Sky Uppercut | Comet Punch at a flying foe, singles and doubles | three hits, 21 | misses |
+  | Thunder | Metronome calls Slam at a flying foe | hits for 21 | misses |
+  | Revenge | Metronome calls Karate Chop | 51 | 25 |
+
+  Trainer doubles: Stomp, Revenge, SmellingSalt, Twister and Whirlpool with the replacement sent to the other foe hit that foe at x2 on stock and x1 on Definitive. Twister, Thunder, Sky Uppercut and Whirlpool with the replacement sent to the foe the selected move looked at, and Twister with the user on the right, hit that airborne or diving foe on stock and miss on Definitive. Thunder sent to the other foe does the same damage in both and leaks paralysis only on stock, as does a Metronome replacement sent there. In every case the partner and the other foe lose no HP and change no status.
+
+  Cases where only the pending state differs, with the same visible result in both builds:
+
+  - Revenge → Dig (singles and doubles) and SmellingSalt → Dig: the charging turn does no damage and the second turn starts clean.
+  - Revenge → Triple Kick and SmellingSalt → Arm Thrust: each script's per-hit cleanup resets the multiplier, and the multi-hit script overwrites the effect byte, before the first hit. All three hits match.
+
+  Two-turn replacements: Dig and Solar Beam were followed through the second turn, which hits the replacement's foe (battler 3 for the doubles case). A selected self-targeting move (Agility before Solar Beam, Focus Energy before Dig) does not leave the user as that target, in stock or Definitive, because `GetMoveTarget` stores the replacement's target. Multi-hit replacements record each hit's HP and the "Hit 3 times!" message where they hit. Calling replacements record Metronome, the called move and its target.
+
+  Asleep branch (`asleep-snore`, `asleep-sleeptalk`, singles and doubles): one obedience `Random()` call, then `BattleScript_IgnoresWhileAsleep`, "ignored orders while asleep!", no move run, the sleep counter 3 → 2, and "fast asleep" on the next turn. Definitive matches stock. When obeyed, Snore hits and Sleep Talk calls Body Slam (`obey-asleep-*`), again identically.
+
+  Continuation: every case takes the next turn's action. In the awake cases the second move is selected, obeyed, and runs at x1 with no markers. One stock-only difference follows from the leak: paralysis from the leaked Thunder effect makes the flying foe act after the user, so it is still airborne and the next move misses.
+
+  Link and tutorial controls: `link-twister`, `link-double-twister`, `dude-twister` and `dude-asleep-sleeptalk` set the flag during `IsMonDisobedient` only. The selected move is obeyed, and both builds match. These are emulator flag checks, not two-console tests.
+
+  Edited-log controls, run on the combined copy of the logs described under "Offline replay" below. Counts are the same for each version, and every edited copy was rejected for the reason the control is meant to trigger. The stock log presented as Definitive is renamed in its `started` record, so only its behavior can reject it.
+
+  | Control | Rejected |
+  | --- | --- |
+  | stale state restored at the jump | 29/29 |
+  | stock log presented as Definitive | 29/29 |
+  | replacement identity swapped | 120/120 |
+  | second-turn evidence removed | 16/16 |
+  | called-move evidence removed | 16/16 |
+  | log truncated | 140/140 |
+
+  The unedited logs passed 140/140 for each version. The two versions total 700/700 rejected.
+
+  Wild singles. The 31 cases of `tests/disobedience/run.py` described above, unchanged, on the same shared ROMs. The runner's log validation was tightened after these runs (see "Wild-log rule" below). All passed live on the first run, and every result line is the same on both versions. Stock shows all ten leaks with the HP values in the leak table above, and Definitive matches its `ref-*` case. The control and link cases match stock. No pre-fix FireLeaf ROM was run; stock is the control. The script's output says "EarthBrown" for its second ROM, which here is Definitive.
+
+  | ROM | Live verdicts | Archive |
+  | --- | --- | --- |
+  | FireRed 1.1 | 31/31 | `run-006` |
+  | Definitive FireRed | 31/31 | `run-006` |
+  | LeafGreen 1.1 | 31/31 | `run-007` |
+  | Definitive LeafGreen | 31/31 | `run-007` |
+
+  `run.py` defaults to FireRed and reads ROMs from the repository root. For LeafGreen:
+
+  ```powershell
+  rtk proxy python tests/disobedience/run.py --stock pokeleafgreen_rev1 --fixed pokefireleafdefinitive_leafgreen
+  ```
+
+  In those two archives each run's `run.log` is in `work\<stock|fixed>-<case>\`, and the verdict lines are in `step-matrix.log`.
+
+  Changed expectations (old → new, and why):
+
+  - Self-targeting move before a two-turn replacement: turn 2 hits the user → hits the replacement's foe. `IsMonDisobedient` calls `GetMoveTarget`, which writes `gBattleStruct->moveTarget` (`src/battle_util.c`). The same rule moved `double-revenge-dig`'s second turn from battler 1 to 3.
+  - Solar Beam's message: "SOLAR BEAM" → "SOLARBEAM", as the game prints it.
+  - Stock `thunder-metronome`: next move damages the foe → misses it (the leaked paralysis above).
+  - Obeyed Twister in doubles: the attack canceler runs once → twice, once per foe (`MOVEEND_NEXT_TARGET`), announced once.
+  - Whole-log comparison: every record → every record except message-buffer text caught between actions with no `!`, `?` or `.`. `ref-double-revenge-dig` differed only in "PP " against "-" during Magikarp's move menu; which string is sampled depends on the frame boundary.
+
+  One other test fault needed no new expectation: the parser read a damage record's HP as a list (`smelling-salt-armthrust`).
+
+  ROMs: the shared build of `e292a9818`, all 16,777,216 bytes, header valid and matching their ELF files. `make compare` reported `OK` for both retail controls. EWRAM symbols end at `0x0203FBB0` (retail) and `0x0203FBB4` (Definitive), below the fixture at `0x0203FC00`–`0x0203FF3F`.
+
+  | ROM | ROM SHA-1 | ELF SHA-1 |
+  | --- | --- | --- |
+  | `pokefirered_rev1` | `dd5945db9b930750cb39d00c84da8571feebf417` | `4041a9a0a485d0ccfa11809408f111891c619de8` |
+  | `pokefireleafdefinitive_firered` | `191b37030d2f436337865d1fbb7f9cb291425498` | `1f47bda38bde7451cdd8c85b697d8cc5d9c32ec3` |
+  | `pokeleafgreen_rev1` | `7862c67bdecbe21d1d69ce082ce34327e1c6ed5e` | `20d433a4941f3f620345fde5524ab825e8b0eddd` |
+  | `pokefireleafdefinitive_leafgreen` | `2cdba92f773c7d051a46b1f738b365c2a300d404` | `21574d35d32fa4c1689c11d68429ecb6034fae08` |
+
+  **Log and cleanup tightening (2026-12-31, offline).** The first version of `followup.py` accepted `finished|0`, a second `finished|1` and a `started` record naming another case, and a nonnumeric `gate` field ended the whole replay with a `ValueError`. It also never put the private `qt.ini` back, on any way out of a run. Now:
+
+  - A log is evidence only with one `started` record naming its build, game and case as its first record, one `finished|1` as its last, one `end|0` immediately before that, after the battle evidence, no logged `error`, and every record known, with the right field count, numbers and four-entry lists. The live runner and the saved-log judge apply the same function (`defects`). Failures name the run, line, record and field. An unusable log fails its own verdict and every comparison that needs it (`comparison with ... could not run`); other cases are still judged. Repeated action records, such as Twister's two targets, are still allowed.
+  - Saved-log replay rejects a missing log, a run folder outside the build-game-case inventory, and a repeated `--games` or `--cases` request. Partial replays still add the `ref-*` cases they need.
+  - `run()` restores `qt.ini` byte for byte, or removes it if it was absent, including when `Popen` raises. The launch error is passed on unchanged.
+
+  Damaged-log controls run `followup.py --replay` on copies of `stomp`, `twister` and their references. Each edit was applied in turn to the Definitive, stock and stock reference `stomp` logs of both versions. Each replay exited 1 without a traceback, failed exactly the damaged run and the comparisons that use it, and printed all eight verdicts.
+
+  | Damage | As intended |
+  | --- | --- |
+  | wrong case, wrong build, wrong game named | 18/18 |
+  | `started` missing or doubled | 12/12 |
+  | `end` missing, doubled or not `end\|0` | 18/18 |
+  | `finished` missing, doubled or `finished\|0`; markers out of order | 24/24 |
+  | logged `error` with a valid completion | 6/6 |
+  | nonnumeric `gate` field | 6/6 |
+  | truncated `gate` record, short list, unknown record | 18/18 |
+  | log missing | 6/6 |
+  | undamaged copy, repeated requests, unexpected folder | 8/8 |
+
+  Total 116/116. `test_followup_cleanup.py` passed 9/9 with a stand-in process: the five process cases, plus restoration on normal completion, on interruption and after a failed launch, with `qt.ini` initially present and absent. The live runner has not been run in mGBA since these changes, and its stall cutoff has never been triggered there.
+
+  **Offline replay of all 404 results.** `replay_archive.py` copies the counting follow-up logs into a new folder (`run-002` and `run-003`, with both builds' `link-double-twister` and `ref-double-revenge-dig` from `run-004` and `run-005`) and judges them with `followup.py --replay`. It rejudges `run-006` and `run-007` with `run.py`'s `verdict`, which the live runner uses too. The failed verdicts stay in the archive as they were.
+
+  | ROM | Expanded follow-up | Original wild battles | Total |
+  | --- | --- | --- | --- |
+  | FireRed 1.1 | 70/70 | 31/31 | 101/101 |
+  | Definitive FireRed | 70/70 | 31/31 | 101/101 |
+  | LeafGreen 1.1 | 70/70 | 31/31 | 101/101 |
+  | Definitive LeafGreen | 70/70 | 31/31 | 101/101 |
+  | All four | 280/280 | 124/124 | 404/404 |
+
+  A retail pass includes reproducing the leak where one is documented. All 124 replayed wild lines equal the ones the live runs printed. All 2,400 files under `fl2` and the shared build had the same SHA-256 after the replay as before it.
+
+  **Pinned evidence.** Replay is verified by default against the manifest [`tests/disobedience/fl2-archive.sha256`](../tests/disobedience/fl2-archive.sha256), itself pinned by SHA-256 `1069332e9a15fd2bceddef61a047f159ea88957cbedac1c78cc3c6b7e4a8e57b` in `replay_archive.py` and marked `-text` so a checkout keeps its bytes. Its 563 entries, each bound to run, game, build and case, are the 404 logs, the 124 ROM copies in the wild case folders, 26 run records (`plan.json`, `result.json`, `source.patch`, `step-matrix.log`, and the first runs' verdicts) and the shared `result.json` and eight ROM and ELF files. Anything missing, altered, or presented under another manifest is rejected before anything is judged. `--manifest` accepts only an exact copy. `--unpinned` replays fresh output or edited logs and labels its output `UNPINNED`.
+
+  Before pinning, the 554 entries under `fl2` were compared with `coordinator\fl2-run-00N.sha256.json`, and the eight shared ROM and ELF files with the shared build record and each run's record and ROM copies. The shared `result.json` has no outside checksum. The two `link-double-twister` logs per version in `run-002` and `run-003` are byte-identical to their reruns, so hashes cannot tell those apart.
+
+  **Wild-log rule.** A wild log is evidence only with `started|1` first, `end|4` and `done|1` last, exactly one well-formed `after` record between them, no logged `error` and no malformed record. An unusable log fails its own case and every comparison that needs it; other cases are still judged. The logs name no case or game, so a case rests on its folder, a build on the folder's ROM copy and a game on the manifest alone: with all 124 logs exchanged between FireRed and LeafGreen, an unpinned replay still prints all 124 original lines, and the verified replay rejects them.
+
+  **New controls** (`test_archive_controls.py`, on copies of the evidence):
+
+  | Group | What it covers | As intended |
+  | --- | --- | --- |
+  | `origin` | manifest against the coordinator checksums and build records | 7/7 |
+  | `checkout` | manifest bytes through a `core.autocrlf=true` clone, with and without `.gitattributes` | 2/2 |
+  | `pinned` | verified mode: FireRed and LeafGreen swaps both ways, retail and Definitive swaps both ways in each game, wrong-case logs, the identical-verdict exchanges, 12 kinds of file altered or missing, replacement manifests | 61/61 |
+  | `order` | unpinned: `end\|0` moved directly after `started`, for each game and build | 4/4 |
+  | `wild` | unpinned: `done\|0`, two `done`, two `after`, `end` early (two positions) and a nonnumeric field, in a stock reference log and a Definitive log of each game | 24/24 |
+  | `live` | the same six edits, no log and a failed launch through `run.py`'s live runner with a stand-in child process, and an intact run of each game; `qt.ini` restored every time | 34/34 |
+  | Total | | 132/132 |
+
+  The earlier controls were rerun after these changes: 700/700 edited-log copies rejected, 116/116 damaged-log and request controls, 9/9 cleanup mocks. No mGBA run has been made since `run.py` and `followup.py` changed.
+
+  Commands, run from the worktree root. Each `--out` must be a folder that does not exist yet:
+
+  ```powershell
+  rtk proxy python -B tests/disobedience/replay_archive.py --archive C:/Users/Michael/Documents/poke-earthbrown-master/build/earthbrown-regression-queue/archive/fl2 --shared C:/Users/Michael/Documents/poke-earthbrown-master/build/earthbrown-regression-queue/archive/fireleaf-shared/e292a9818 --out build/disobedience-replay/hardened-final
+  ```
+
+  ```powershell
+  rtk proxy python -B tests/disobedience/test_archive_controls.py --archive C:/Users/Michael/Documents/poke-earthbrown-master/build/earthbrown-regression-queue/archive/fl2 --shared C:/Users/Michael/Documents/poke-earthbrown-master/build/earthbrown-regression-queue/archive/fireleaf-shared/e292a9818 --out build/disobedience-controls/run-002
+  ```
+
+  ```powershell
+  rtk proxy python -B tests/disobedience/test_followup_replay.py --workdir build/disobedience-replay/hardened-final/expanded --roms C:/Users/Michael/Documents/poke-earthbrown-master/build/earthbrown-regression-queue/archive/fireleaf-shared/e292a9818/roms
+  ```
+
+  ```powershell
+  rtk proxy python -B tests/disobedience/test_followup_cleanup.py
+  ```
+
+  Evidence is ignored by git, under `C:\Users\Michael\Documents\fireleaf-disobedience-followup\build\`: `disobedience-replay\hardened-final` (verdicts, `manifest.json` of the combined logs, `archive-hashes.sha256`, `cleanup.log`, `controls.log` and the edited logs under `expanded\replay`), its console output in `disobedience-replay\hardened-final.log`, and `disobedience-controls\run-002` with `run-002.log`.
+
+  For new live runs, copy each `.gba` and `.elf` into `build/disobedience-followup/roms` and a private portable mGBA into `build/disobedience-followup/mgba` (or pass the shared build folder to `--prepare`), then:
+
+  ```powershell
+  rtk proxy python tests/disobedience/followup.py
+  ```
+
+  Archives, under `C:\Users\Michael\Documents\poke-earthbrown-master\build\earthbrown-regression-queue\archive\`: ROMs and build record in `fireleaf-shared\e292a9818`; runs in `fl2\run-001` to `run-007`; for `run-001` to `run-005`, raw logs in `work\runs\<stock|fixed>-<version>-<case>\run.log` and verdicts in `work\verdicts-<version>.json`. `run-001` is the FireRed smoke run (27/36) that exposed the first four faults above.
+
+  Still pending or not run:
+
+  - [ ] Two-console Game Link Cable and Wireless Adapter battles, including Union Room. The `link-*` cases set the battle flag locally and cover the guard only.
+  - [ ] Physical hardware.
+  - [ ] Pal Park migration.
+  - [ ] Wider calling replacements. Only Metronome was used, forced to Slam (Thunder selected) or Karate Chop (Revenge selected). Mirror Move, Assist, Nature Power and Sleep Talk as the random replacement, and Metronome calling a two-turn, multi-hit or self-targeting move, were not run.
 
 - [x] **Lightning Rod vacant slot and other leftover Abilities** — Clear the fainted battler's Ability and held item when the normal cleanup is skipped. **Reviewed 2026-12-27.**
 
