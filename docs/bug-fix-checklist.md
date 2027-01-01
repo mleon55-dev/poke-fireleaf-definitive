@@ -92,8 +92,8 @@ The historical evidence below comes from EarthBrown's English FireRed 1.1 builds
   Remaining verification
 
   - [x] Dismiss after the "party full" and "only one Pokémon" messages. A separate mGBA run verified both B and See Ya! after each message, with no pending DMA reads from the window buffer and no change in window or heap usage.
-  - [ ] Check the allocation-failure return when entering a storage screen.
-  - [ ] Smoke-test the Hall of Fame and Prof. Oak's PC entries.
+  - [x] Check the allocation-failure return when entering a storage screen. FireLeaf `run-002` through `run-005` verified recovery with the assert bypassed; execution after `0xEFFF` and the separate `CB2_ReturnToPokeStorage` failure remain unconfirmed.
+  - [x] Smoke-test the Hall of Fame and Prof. Oak's PC entries. FireLeaf `run-002` passed these entries.
   - [ ] Test repeated dismissal on physical hardware.
 
   FireLeaf follow-up (reviewed by Codex on 2027-01-01; results from 2026-12-31, mGBA 0.11.0 private portable copy; source `e292a98189f3f8da873d5d014653374d1073476a` plus test-only changes in `tests/pcwindow`; 16 MiB ROMs from the shared `e292a9818` build):
@@ -338,8 +338,8 @@ The historical evidence below comes from EarthBrown's English FireRed 1.1 builds
 
   - [ ] Two-console cable and Wireless Adapter battles, including Union Room.
   - [ ] Physical hardware.
-  - [ ] Flame Body and Poison Point, and Effect Spore's poison and paralysis (same code path, source inspection only). Run on FireLeaf in the follow-up below, not on EarthBrown.
-  - [ ] The opposing Pokémon attacking, doubles, trainer battles, and multi-hit moves called by Metronome or Sleep Talk. Run on FireLeaf in the follow-up below, not on EarthBrown.
+  - [x] Flame Body and Poison Point, and Effect Spore's poison and paralysis. Tested in the FireLeaf follow-up below; EarthBrown coverage remains source inspection only.
+  - [x] The opposing Pokémon attacking, doubles, trainer battles, and multi-hit moves called by Metronome or Sleep Talk. Tested in the FireLeaf follow-up below; actual linked Multi Battles remain pending.
 
   The other regression suites were outside this focused run.
 
