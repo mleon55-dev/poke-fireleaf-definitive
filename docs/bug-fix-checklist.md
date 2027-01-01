@@ -194,7 +194,33 @@ The historical evidence below comes from EarthBrown's English FireRed 1.1 builds
 
   Independent review reproduced the 7,120-byte leak on the archived pre-fix EarthBrown ROM and in stock FireRed 1.1. The same harness passed on the rebuilt EarthBrown ROM with no heap or block growth, 62 releases, and no DMA source overlap. The FireRed 1.1 comparison reported `OK`. A separate six-swap run with an Egg in the party also passed, including swaps that moved the Egg and one more swap after reopening.
 
-  Still to verify: saving and reloading the new order, physical hardware, link play, and Pal Park. The Mail, roamer, and PC window suites were outside this focused run.
+  **FireLeaf save/reload follow-up (2027-01-01, reviewed).** No game code changed; in this repository the fix is built with `FIRELEAF_DEFINITIVE`. `tests/savereload/run.py` passed the `reorder-mons` and `reorder-egg` cases on FireRed and LeafGreen, retail 1.1 and Definitive (8 of 8, mGBA 0.11.0, Definitive and retail ROMs from the pinned e292a9818 shared build, whose game sources match `fcc085acd`). Each case started a new game with no save file, reordered three distinguishable party members (Rattata, Pidgey and Caterpie, or an Egg) with two swaps by button presses, saved from the Start menu, then continued that save in a new mGBA process.
+
+  The three 100-byte records were identical, byte for byte, in the expected order before the swaps, after each swap, after each of six cancels, after closing the menu, at the save, in the save file's newest slot and after Continue. The reload process made no game calls and no memory writes; it reported save status OK, hit a Continue entry point and had the saved save counter. Retail 1.1 gave the same saved and reloaded order. All 20 reloads in this follow-up, reorder and evolution, continued through `CB2_ContinueSavedGame`; a Continue that plays the Quest Log recap first was not covered.
+
+  Fixture shortcuts: a debugger stub called game functions to set the Pokedex-less party (`ScriptGiveMon`, `ScriptGiveEgg`) and the Pokemon menu flag. Only slots 0-2 were used, and the leak measurements above were not repeated. The archive is `poke-earthbrown-master/build/earthbrown-regression-queue/archive/r2/` (`run-001` FireRed, `run-002` LeafGreen); `python tests/savereload/run.py --replay <run>/work` judges it again.
+
+  **Replay tightening (2027-01-01, reviewed).** This covers both save/reload entries. Only the replay and its controls changed; no ROM was rebuilt, no stub assembled and mGBA was not launched. The old replay accepted a Continue record of `0`, that record after `done`, and an empty manifest (`0/0 passed`, exit 0). Now every log starts with `started=1`, ends with `done=1` and repeats no record, and each Continue record is `1`, after `load_status` and before the reload counter and party records. In the source, one title-screen Continue runs either `CB2_ContinueSavedGame` (no Quest Log scenes) or `CB2_EnterFieldFromQuestLog` (after the recap). `ReloadSave` in link error recovery can run the first one again later, so a log holding both valid records is not rejected. `--replay` also requires nonempty, supported, unique ROM and case selections and, for each selected pair, manifest entries for its logs, save file and judged screenshots (play evidence only for the retail A+B cases). The verdicts now require the "Stop learning?" screenshots in the Definitive A+B and B decline cases too.
+
+  Run from the worktree, once for each of `run-001` and `run-002` (`<r2>` is the archive above):
+
+  ```
+  rtk proxy python -B tests/savereload/run.py --replay <r2>/run-001/work
+  rtk proxy python -B tests/savereload/test_controls.py --out <r2>/run-001/work
+  ```
+
+  | Offline result | `run-001` FireRed | `run-002` LeafGreen |
+  | --- | --- | --- |
+  | Save/reload cases | 10 of 10 | 10 of 10 |
+  | Retail blackout controls | 2 of 2 | 2 of 2 |
+  | Existing controls | 197 of 197 | 197 of 197 |
+  | New evidence controls | 447 of 447 | 447 of 447 |
+
+  The new controls are 174 on Continue records and log start and end, 28 on removed screenshot records and 245 on the manifest and command line; 34 of the 447 expect acceptance. Run against the previous `run.py`, each archive passed 51 of the 447. It accepted 215 altered inputs, ended 3 in a traceback and rejected 178 with a different diagnostic. The 487 files in the coordinator's `r2-run-*.sha256.json` manifests matched before and after. The original FireRed queue result still records a failure (179 controls passed, 18 failed); these offline reruns are separate from it.
+
+  Limits: the archives exercise only `CB2_ContinueSavedGame`, so the Quest Log recap remains untested in the game and its record is covered only by edited logs. The manifest defines its own selection, so one trimmed to fewer ROMs or cases still passes with a smaller total; expect 12 of 12 per run. A rewritten manifest can carry new checksums; the coordinator's manifests are the independent check. The replay does not compare the recorded ROM or runner hashes.
+
+  Still to verify: physical hardware, Game Link Cable, Wireless Adapter and Pal Park.
 
 - [x] **Evolution move-learning blackout** — Keep the move-learning prompt visible after evolution when A and B are newly pressed on the same frame.
 
@@ -223,7 +249,24 @@ The historical evidence below comes from EarthBrown's English FireRed 1.1 builds
 
   Independent review confirmed that B's branch still selects the same next prompt and A can no longer schedule the conflicting fade. The fixed ROM passed all eight mGBA cases, and the FireRed 1.1 comparison reported `OK`. A separate mGBA probe with L=A enabled reproduced the pre-fix blackout with L+B and confirmed that replacement and decline both work on the fixed ROM. L alone still opens move selection.
 
-  The pre-fix `.gba` and `.elf` are in `build/evolearn-test/prefix/`. Saving after evolution, physical hardware, link play and Pal Park remain untested. The other suites were outside this focused run.
+  The pre-fix `.gba` and `.elf` are in `build/evolearn-test/prefix/`. Saving after evolution was not run then (see the follow-up below).
+
+  **FireLeaf save/reload follow-up (2027-01-01, reviewed).** No game code changed. `tests/savereload/run.py` ran 16 evolution cases on FireRed and LeafGreen, retail 1.1 and Definitive (mGBA 0.11.0, same ROMs as the party reorder follow-up); all passed. Metapod sat in slot 1 behind a Pidgey and was raised with a Rare Candy.
+
+  | Case | Retail 1.1 | Definitive |
+  | --- | --- | --- |
+  | A+B, NO, then replace Tackle | Black, as expected; not saved | Visible; saved and reloaded |
+  | A+B, then give up the move | Black, as expected; not saved | Visible; saved and reloaded |
+  | Normal A replacement (save/reload baseline) | Saved and reloaded | Saved and reloaded |
+  | Normal B decline (save/reload baseline) | Saved and reloaded | Saved and reloaded |
+
+  Retail blackout evidence: the delete prompt is lit, and the "Stop learning?" screenshots (and the repeated delete prompt in the replace case) have at most 1% of pixels lit while the cursor still moves in memory. The blind inputs still finish the evolution with the expected moves. Every saved case had Butterfree, level 10, in slot 1 with the same personality and trainer ID as the Metapod, and Confusion, String Shot, Harden, Growl (Confusion with 25 PP) after replacing, or the four original moves and PP after declining. Slot 0 was unchanged. After Continue in a new process both records were byte-identical to the saved ones.
+
+  Offline controls (`tests/savereload/test_controls.py`) reject removed or incomplete reload evidence, altered or swapped records, a wrong species, move or PP, a corrupted save sector and swapped-in screenshots: 197 of 197 on each archived run. The first FireRed controls step failed 18 checks because the control editor rebuilt records with a fixed trainer ID. The editor was fixed and rerun offline on the same logs (`offline-controls-fixed.log`); the failed step is kept.
+
+  **Replay tightening (2027-01-01, reviewed).** The stricter Continue, log and manifest checks described under **Party reorder buffer leak** apply here. Replayed offline, the 16 evolution cases still passed: 12 save/reload cases and the four retail blackout controls. With the eight reorder cases that is 20 save/reload cases and four blackout controls, 24 verdicts in all. The commands, control counts and limits there cover both entries.
+
+  Fixture shortcuts: setup called game functions for the party, moves, Rare Candy and menu flag. The same-frame A+B input is injected by the emulator script. The `ab-on-stop`, one-frame-offset and cancel cases were not repeated with a save. Physical hardware, Game Link Cable, Wireless Adapter and Pal Park remain pending.
 
 - [x] **Delayed Ability status cure** — Apply status-curing Abilities on entry, including lead and faint replacement. Check switching and Trace. **Reviewed 2026-12-27.**
 
