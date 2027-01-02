@@ -1608,7 +1608,7 @@ The historical evidence below comes from EarthBrown's English FireRed 1.1 builds
 
   Boundary copies (36 per phase log) have a missing, repeated, malformed or misplaced start marker, a line after `done=1` or between the two markers, or a line that is no record. Continue-evidence copies (27 per Continue log) have a missing, repeated, unsuccessful or late `load_status`, or a malformed, wrong-length, missing or wrong-answer scene list. The earlier edited and badly formed totals are unchanged. `followup_controls.py` now also reports repeated-ROM controls, 10/10 (five per game), separately from the 14 selection controls; its whiteout log is built in a temporary folder.
 
-  Limits: these controls show what the judge rejects in edited copies of passing logs; they add no gameplay evidence. The `T\|` forms mirror `followup.lua`, so a change to its output needs the judge updated. The scene check is of form, not of which scene types appear. The judge does not check input-save receipts; all 40 were compared once with their source saves and matched. `build/icefall-daycare/replay-hardened/` (untracked) holds the replay outputs and `verify.py`, which checks 100 unique passing case/ROM pairs, the control totals, the receipts and all 2,352 archive files against the coordinator's checksums (`<fl6>/../coordinator/fl6-*.sha256.json`):
+  Limits: these controls show what the judge rejects in edited copies of passing logs; they add no gameplay evidence. The `T\|` forms mirror `followup.lua`, so a change to its output needs the judge updated. The scene check is of form, not of which scene types appear. The judge did not check input-save receipts then (added below); all 40 were compared once with their source saves and matched. `build/icefall-daycare/replay-hardened/` (untracked) holds the replay outputs and `verify.py`, which checks 100 unique passing case/ROM pairs, the control totals, the receipts and all 2,352 archive files against the coordinator's checksums (`<fl6>/../coordinator/fl6-*.sha256.json`):
 
   ```powershell
   rtk proxy python -I -B build/icefall-daycare/replay-hardened/verify.py <fl6>
@@ -1636,6 +1636,45 @@ The historical evidence below comes from EarthBrown's English FireRed 1.1 builds
   ```powershell
   rtk proxy python -I -B build/icefall-daycare/replay-range/before.py <fl6> build/icefall-daycare/replay-range/followup_common.before.py
   ```
+
+  **Input-save receipts (2027-01-01, reviewed by Codex on 2027-01-01).** Offline only: no ROM was built and no emulator was launched. Every replay passed with all saves and receipts removed (reproduced on a scratch copy of the (16,14) results: 20 files deleted, exit 0).
+
+  Now the judge (`followup_common.py`, so the Icefall Cave, Day Care and (16,14) suites) takes each Continue phase's source save from its case definition and requires:
+
+  - the source `game.sav`, still in the work folder;
+  - `input.sav.sha256` in the Continue folder, holding exactly one lowercase SHA-256 digest (one line ending allowed) and nothing else;
+  - the digest of the source save's bytes.
+
+  A failure is listed by case, ROM and phase, and each replay prints how many receipts matched. Save-only phases and cases without a Continue are judged as before. The (16,14) and Day Care Continues start from the retail save of the same game, with or without the recap fixture; each Icefall Cave Continue starts from its own ROM's save, as its case defines. Live runs use the same judge; none was made since this change.
+
+  `<archive>` = `C:\Users\Michael\Documents\poke-earthbrown-master\build\earthbrown-regression-queue\archive`. The controls copy the logs, receipts and source saves of the 52 archived Continue phases (40 under `fl6`, 8 (16,14) and 4 seeded-trap under `r8`) into temporary folders, damage one thing at a time and run each suite's `--replay`:
+
+  ```powershell
+  rtk proxy python -I -B tests/icefall/receipt_controls.py <archive>
+  ```
+
+  | Copies | Result |
+  | --- | --- |
+  | Unchanged | 52/52 pass |
+  | Source save missing | 52/52 fail as intended |
+  | Receipt missing | 52/52 fail as intended |
+  | Receipt malformed (empty, short, long, non-hex, uppercase, two digests, file name added, leading space, extra blank line) | 468/468 fail as intended |
+  | Source save changed (one byte flipped, added or removed) | 156/156 fail as intended |
+  | Receipt copied from the other game | 52/52 fail as intended |
+  | Receipt copied from the other recap variant | 52/52 fail as intended |
+
+  "As intended" means the replay exits 1 and the Continue phase reports that one problem and no other. No copied receipt had the same digest as the one it replaced.
+
+  Limit: the runner wrote each receipt when it copied the save. A match shows that the archived source save is still the one it recorded, not that the emulator loaded it, and a receipt and save edited together would pass; the coordinator's checksums cover later edits.
+
+  **Natural reachability of a roamer (2027-01-01, reviewed by Codex on 2027-01-01).** The ordinary game cannot select a roaming encounter in Icefall Cave. Source inspection and offline ROM reads only; no emulator was launched.
+
+  - Selection: `TryStartRoamerEncounter` needs an active roamer, the player's map group and number both equal to `sRoamerLocation`, and then a 1-in-4 roll. Land, water and Sweet Scent encounters call it; fishing and Rock Smash do not.
+  - The only writers of `sRoamerLocation` are in `src/roamer.c`. `ClearRoamerData` writes 0.0. `CreateInitialRoamerMon` (from `InitRoamer`, after Celio gets the Sapphire), `RoamerMoveToOtherLocationSet` (warp, Continue, after a roamer battle) and `RoamerMove` (map connection) keep group 3 and take the number from `sRoamerLocations`. It is not saved; Continue chooses it again.
+  - The table's 25 sets hold 25 Kanto routes, all in group 3. Icefall Cave is maps 1.110-1.113, so both the group and the number rule it out.
+  - The table read from all four ROMs (hashes above) equals the source table (`tests/reachability/rom_data.py`, command under the Day Care entry).
+
+  `roamer-forced` stays as a fixture: after `InitRoamer` it writes 1.111 into `sRoamerLocation`. It shows what an encounter on the ice does if the location is forced, not that the game reaches it. Memory corruption, cheats and edited saves were not considered.
 
 - [x] **Four Island Day Care fence** — Recover a player sealed behind the Day Care Man. **Defensive fix reviewed 2026-12-27. No ordinary play was found that reaches the trap.**
 
@@ -1750,6 +1789,156 @@ The historical evidence below comes from EarthBrown's English FireRed 1.1 builds
   With the scene byte range check (2027-01-01, Icefall Cave entry), the same two commands still give 16/16 expected verdicts per game, and add 144/144 rejected out-of-range copies and 48/48 `255` copies per game. Evidence is in `build/icefall-daycare/replay-range/` (`daycare-run-002.log`, `daycare-run-005.log`, `verify.log`).
 
   The trapped position remains a seeded fixture; reaching it in ordinary play is not shown. Physical hardware, Game Link Cable, Wireless Adapter and Pal Park tests are pending.
+
+  **Natural reachability of the trap (2027-01-01, reviewed by Codex on 2027-01-01).** No input-driven route was found. The route table comes from source inspection and offline map and ROM reads; the closest ordinary position was then run live (below). The seeded save above is a separate result: it shows what the game does from that position.
+
+  The trap needs `FourIsland_OnTransition` to run with `FLAG_PENDING_DAYCARE_EGG` set while the player is on (16,13) with him moved, on (16,14), or in the pen. Standing on (16,14) with an Egg waiting is ordinary play (the man has not moved yet); what is missing is a map load that keeps the player there.
+
+  | Route checked | Result |
+  | --- | --- |
+  | Walking, Bicycle, ledges, Surf | The pen's only open neighbour is the gate (16,13). No ledge, water or forced-movement tile borders it; all of it is elevation 3; the map has no connections |
+  | Object placement | Only the transition script moves the man, and only to (16,14). The Egg becoming ready, taking or refusing it and talking to him do not |
+  | Door warps | The 8 interior exits land on (10,28), (12,13), (18,20), (22,26), (25,14), (25,26), (33,23) and (38,12), then step out; none is in the pen or beside the gate |
+  | Fly, Teleport, whiteout, Dig, Escape Rope | Heal location (18,21) or a Pokémon Center interior; the escape warp is the door last entered from outdoors |
+  | Dynamic and Continue-game warps (Cable Club, Union Room, link saves, post-game) | Set indoors or to Pallet Town |
+  | Scripted warps and movement | No script warps to Four Island. The rival's one-step walk happens on arrival from the harbor, away from the pen |
+  | Continue, with and without a recap | Loads the saved object templates and does not run the transition script |
+  | Quest Log playback | Edits the save blocks while playing, then reloads the save (`LoadGameSave`) before entering the field |
+  | Battle, menu and link returns | Reload graphics and loaded objects without the transition script, or go to an indoor map |
+
+  The warp events, block data and lack of connections read from all four ROMs equal the source; the map sources are the same for both versions.
+
+  Remaining uncertainty: the reachability result is source analysis, not a search of all inputs. Link and Wireless returns, Mystery Gift and e-Reader content were not run. Cheats, edited saves and memory corruption were not considered.
+
+  **Save on (16,14) and Continue (2027-01-01, reviewed by Codex on 2027-01-01).** The closest ordinary position does not trap the player. All 12 case/ROM results pass (mGBA 0.11.0, `tests/daycarefence/onhistile.py`), on the pinned `e292a9818` ROMs (hashes above).
+
+  The Egg flag, other flags and party are set by game functions, and a game function loads Four Island with the player on (12,15) before the flag is set, so the man is still on (16,13). The player then walks to (16,14) and saves from the Start menu. Retail of each version writes the saves; retail and Definitive continue them.
+
+  | Continue | FireRed 1.1 | Definitive FireRed | LeafGreen 1.1 | Definitive LeafGreen |
+  | --- | --- | --- | --- | --- |
+  | No recap | Man stays on (16,13); player walks to (16,15) | Same | Same | Same |
+  | With a recap | Same | Same | Same | Same |
+
+  After walking away, each case went into the Day Care and out again: that map load moved the man to (16,14), so the Egg was waiting throughout. The other 4 of the 12 results are the retail saves. The seeded-trap control (`fix-trapped`, `trapped-continue`) passed 6/6 in the first run: retail stayed trapped and Definitive freed the player.
+
+  Evidence is in the shared queue archive under `r8/`: `run-002` for the 12 results and their offline replay (390 edited, 630 badly formed, 432 boundary and 216 Continue-evidence copies rejected, 96 out-of-range copies rejected, 32 value-255 copies as required, 0 logs changed), `run-001` for the control. `run-001` is recorded as failed: the test script set the Egg flag before the map load for the no-recap save, which also failed the four Continues of that save, and `onhis-recap-continue` on FireRed 1.1 ended after 3 s with no error line (cause not determined; it passed in `run-002`). No expectation changed between the runs.
+
+  ```powershell
+  rtk proxy python tests/daycarefence/onhistile.py --replay --workdir <r8>/run-002/work/onhistile
+  ```
+
+  **Offline replay of all 118 results and ROM data (2027-01-01, reviewed by Codex on 2027-01-01).** With the receipt check (Icefall Cave entry), every result is as expected and every Continue receipt matches. `<archive>` is defined there.
+
+  | Results | Unchanged | Receipts | Edited or mislabeled | Badly formed | Boundary | Continue evidence | Out of range | `255` as required |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | `r8/run-002`, (16,14) save and Continue | 12/12 | 8/8 | 390 | 630 | 432 | 216 | 96 | 32 |
+  | `r8/run-001`, seeded-trap control | 6/6 | 4/4 | 156 | 300 | 216 | 108 | 48 | 16 |
+  | `fl6`, Icefall Cave and Day Care | 100/100 | 40/40 | 5,590 | 6,606 | 4,176 | 1,080 | 480 | 160 |
+
+  All the damaged copies counted above were rejected, and no log changed. The 118 results cover 112 distinct case/ROM pairs: the 6 control results repeat pairs that `fl6` also holds. `r8/run-001` still records overall failure; only its control results are counted. Selection controls passed 14/14 and repeated-ROM controls 10/10.
+
+  The five `fl6` commands are listed above. The other two:
+
+  ```powershell
+  rtk proxy python tests/daycarefence/onhistile.py --replay --workdir <archive>/r8/run-002/work/onhistile
+  ```
+
+  ```powershell
+  rtk proxy python tests/daycarefence/followup.py --replay --workdir <archive>/r8/run-001/work/control --cases fix-trapped trapped-continue
+  ```
+
+  ROM data: the roamer table, Four Island warp events, absent connections and block data equal the source on all four pinned `e292a9818` ROMs, with the exits' landing tiles clear of (16,13) and (16,14). The block data and roamer checks were tightened afterwards (next paragraph). The SHA-256 of each ROM and ELF equals the coordinator's record, and the SHA-1s and ELF sizes equal the Icefall Cave table. `data/`, `src/` and `include/` are the same at `e292a9818` and this checkout's base `fcc085acd`.
+
+  ```powershell
+  rtk proxy python -I -B tests/reachability/rom_data.py <archive>/fireleaf-shared/e292a9818/roms
+  ```
+
+  **Tighter ROM checks (2027-01-01, reviewed by Codex on 2027-01-01).** Offline only, on the existing `e292a9818` binaries: no ROM was built, no stub assembled and no emulator launched. Two gaps in `rom_data.py` are closed:
+
+  - Block data is now reached as the game reaches it: `FourIsland` map header, its layout pointer, the layout's map-data pointer. That pointer must be the linked `FourIsland_Layout_Blockdata` symbol, and the bytes there must equal the source. Before, the bytes were read at the symbol whatever the layout pointed at. A pointer that is outside the ROM, runs past its end or is misaligned is reported without being followed.
+  - Unused `sRoamerLocations` slots (83, including the 7 of the terminating row) are taken from the source table and must hold `MAP_NUM(MAP_UNDEFINED)`, `0xFF`, from `include/constants/maps.h`. Before, the expected value came from the ROM's own terminating row, so changing every sentinel together passed.
+
+  `rom_data_controls.py` changes scratch copies of all four pairs. A control passes only if each ROM reports the one intended failure and its other four checks still pass:
+
+  ```powershell
+  rtk proxy python -I -B tests/reachability/rom_data_controls.py <archive>/fireleaf-shared/e292a9818/roms
+  ```
+
+  | Copies (each on all four pairs) | Diagnostic |
+  | --- | --- |
+  | Untouched | All 20 checks pass |
+  | Map-data pointer redirected to an intact copy, bytes at the symbol unchanged | `map-data pointer: 0x08FFF100 is not FourIsland_Layout_Blockdata (0x…)` |
+  | All 83 unused slots `0xFE` | `roamer table …: 83 slot(s) differ, first row 0 slot 4 is 0xFE, expected 0xFF` |
+  | One unused slot `0xFE`, in the first set | `1 slot(s) differ, first row 0 slot 4` |
+  | One unused slot `0xFE`, in the terminating row | `1 slot(s) differ, first row 25 slot 0` |
+  | Byte changed at the symbol, intact copy elsewhere | `block data at FourIsland_Layout_Blockdata differs from source (first at byte 0)` |
+  | Symbol missing | `block data at FourIsland_Layout_Blockdata: the ELF has no such symbol` |
+  | Map-data pointer null, or just past the ROM | `map-data pointer: 0x… is not a ROM address` |
+  | Map-data pointer 2 bytes before the end | `map-data pointer: 0x08FFFFFE is out of bounds: 3840 bytes would run past the end of the ROM` |
+  | Map-data pointer odd | `map-data pointer: 0x08000101 is not 2-byte aligned` |
+  | Layout pointer null | `layout pointer: 0x00000000 is not a ROM address` |
+  | Layout pointer 4 bytes before the end | `layout pointer: 0x08FFFFFC is out of bounds: 26 bytes would run past the end of the ROM` |
+
+  13/13 as required; the source ROM and ELF files were unchanged. Limits: the header's layout pointer is followed but not compared with a layout symbol, and the layout's width and height are not checked, so a pointer to another structure holding the right map-data pointer would pass (both closed by the layout lookup check below). Row and slot numbers above count from 0.
+
+  The 118 results were replayed again with the same totals as in the table above (`fl6` 100/100, `r8/run-002` 12/12, `r8/run-001` control 6/6; `run-001` still records overall failure). All 52 receipts matched and all 832 damaged receipt copies failed as intended. The four ROM and ELF SHA-256 values equal `facts.json` and the coordinator's `r8-run-002` manifest. The files of `fl6` (2,352) and `r8` (502) matched the coordinator's manifests before and after, with none missing or added. `git diff --check` reported nothing, also for the untracked test files. One command repeats all of this except `git diff --check`; it and its logs are in `build/reachability/sentinels/` (untracked) in the `fireleaf-icefall-daycare-reachability` checkout:
+
+  ```powershell
+  rtk proxy python -I -B build/reachability/sentinels/run_all.py <archive>
+  ```
+
+  ```powershell
+  rtk git diff --check
+  ```
+
+  These checks add no gameplay evidence. Ordinary play does not select the Icefall Cave roaming encounter under the checked rules, and no ordinary route into the seeded Day Care trap was found. Physical hardware, Game Link Cable, Wireless Adapter and Pal Park tests are pending.
+
+  **Four Island's active layout (2027-01-01, reviewed by Codex on 2027-01-01).** Offline only, on the existing `e292a9818` binaries: nothing was built or assembled and no emulator was launched. No gameplay code or archived evidence changed.
+
+  `GetMapLayout()` (`src/overworld.c`) returns `gMapLayouts[mapLayoutId - 1]`, and a warp copies the ID from the map header. `rom_data.py` now has a sixth check per ROM that follows the same lookup:
+
+  - The expected ID is Four Island's place in `data/layouts/layouts.json`, counted from 1 with empty entries included, as `tools/mapjson` numbers the table: 233 of 383.
+  - The `FourIsland` header holds that ID. An ID outside 1-383 or different from 233 is reported before the table is indexed.
+  - `gMapLayouts[232]` is the linked `FourIsland_Layout` symbol, and the header's layout pointer is the same address. Alignment and ROM bounds are checked before each read.
+  - That layout's width and height equal the source, 48 x 40.
+
+  All 24 checks pass on the four pinned pairs. The block data and `0xFF` roamer checks are unchanged.
+
+  ```powershell
+  rtk proxy python -I -B tests/reachability/rom_data.py <archive>/fireleaf-shared/e292a9818/roms
+  ```
+
+  ```powershell
+  rtk proxy python -I -B tests/reachability/rom_data_controls.py <archive>/fireleaf-shared/e292a9818/roms
+  ```
+
+  The controls are 23/23 as required: the 13 above and 10 new ones, each on scratch copies of all four pairs. The runner now matches the failures ROM by ROM, where it only counted them before. Every new control leaves the block data intact and gives each ROM exactly one failure, with the other five checks passing:
+
+  | Edit | Diagnostic |
+  | --- | --- |
+  | Header layout ID 233 to 234 | `header layout ID is 234, expected 233 (LAYOUT_FOUR_ISLAND)` |
+  | Header layout ID 0, or 384 | `header layout ID … is outside gMapLayouts (1-383)` |
+  | `gMapLayouts[232]` redirected to an intact copy of the layout | `gMapLayouts[232]: 0x08FFFFE4 is not FourIsland_Layout (0x…)` |
+  | Header layout pointer redirected to an intact copy | `header layout pointer 0x08FFFFE4 is not gMapLayouts[232] (0x…)` |
+  | `gMapLayouts[232]` null | `gMapLayouts[232]: 0x00000000 is not a ROM address` |
+  | `gMapLayouts[232]` misaligned | `gMapLayouts[232]: 0x08000102 is not 4-byte aligned` |
+  | `gMapLayouts[232]` 4 bytes before the end | `gMapLayouts[232]: 0x08FFFFFC is out of bounds: 26 bytes would run past the end of the ROM` |
+  | Width 48 to 47, height unchanged | `FourIsland_Layout width is 47, expected 48` |
+  | Height 40 to 39, width unchanged | `FourIsland_Layout height is 39, expected 40` |
+
+  Two of the 13 earlier controls now report two failures per ROM. "Layout pointer null" and "layout pointer too near the end" keep their earlier diagnostic and also fail the new check, because the header no longer agrees with `gMapLayouts[232]`. The other 11 report what they did before.
+
+  Replay: `fl6` 100/100, `r8/run-002` 12/12 and the `r8/run-001` control 6/6, 118 results with the same copy totals as the table above; `run-001` still records overall failure. All 52 receipts matched and all 832 damaged receipt copies failed as intended. Before and after, the files of `fl6` (2,352) and `r8` (502) matched the coordinator's manifests and the four pinned ROM/ELF pairs matched `facts.json`. `git diff --check` reported nothing, also for the untracked test files. The replay driver and its logs are in `build/reachability/layout/` (untracked); the earlier `sentinels/run_all.py` expects the previous check counts and no longer passes with these scripts.
+
+  ```powershell
+  rtk proxy python -I -B build/reachability/layout/run_all.py <archive>
+  ```
+
+  ```powershell
+  rtk git diff --check
+  ```
+
+  Limits: the check reads the ID from the ROM's map header, not from a save; Continue uses the ID stored in the save. It does not read the border, tilesets or border size. These checks add no gameplay evidence. Physical hardware, Game Link Cable, Wireless Adapter, linked play and Pal Park tests are pending.
 
 - [x] **Fishing-area lookup bounds** — Use the 10-slot fishing table bound for the Pokédex Area screen. **Reviewed 2026-12-27.**
 

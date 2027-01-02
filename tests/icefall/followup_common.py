@@ -5,6 +5,9 @@ operations on one ROM (see followup.lua). The same operations list says what
 the log must hold: the "E|" state lines and "B|" function hits in this exact
 order, with the named fields equal. The judge is used for live runs and for
 --replay, so an archived log is judged by the same rules.
+
+A Continue phase must also still have the source save its case definition names,
+and an "input.sav.sha256" holding that save's SHA-256.
 """
 import argparse
 import hashlib
@@ -108,6 +111,8 @@ TRACE = re.compile(
     r"|[0-9]{6,}\|field=[01]\|map=[0-9]+\.[0-9]+\|pos=(?:-|-?[0-9]+,-?[0-9]+)\|locked=[0-9]+\|ql=[0-9]+"
     r"(?:\|ice=(?:-|[TCH?]{9})\|flags=[01]{9}\|temp1=[0-9]+)?)")
 LOADED = "1"  # SAVE_STATUS_OK
+RECEIPT = "input.sav.sha256"  # run_phase writes it beside the save it copied in
+DIGEST = re.compile(rb"([0-9a-f]{64})(?:\r?\n)?")
 SCENE_LIST = re.compile(r"(?:0|[1-9][0-9]*)(?:,(?:0|[1-9][0-9]*)){3}")  # one type per Quest Log scene
 SCENE_BYTE = "scene types in 0-255"  # followup.lua reads each one with read8
 ERROR_LIKE = re.compile(r"\s*error\s*=", re.I)
@@ -516,11 +521,11 @@ def run_phase(args, context, case, phase, rom, folder):
     folder.mkdir(parents=True)
     path = Path(shutil.copy(args.roms_dir / f"{rom}.gba", folder / "game.gba"))
     if phase.save:
-        source = args.workdir / phase.save.format(rom=rom, retail=RETAIL[ROMS[rom][1]], case=case) / "game.sav"
+        source = source_save(args, rom, case, phase)
         if not source.exists():
             raise RuntimeError(f"no save to continue: {source}")
         shutil.copy(source, path.with_suffix(".sav"))
-        (folder / "input.sav.sha256").write_text(hashlib.sha256(source.read_bytes()).hexdigest() + "\n")
+        (folder / RECEIPT).write_text(hashlib.sha256(source.read_bytes()).hexdigest() + "\n")
     log, script = folder / "run.log", folder / "autorun.lua"
     wild = code_range(args.roms_dir, rom, "wild_encounter")
     roamer = code_range(args.roms_dir, rom, "roamer")
@@ -563,14 +568,40 @@ def phases_for(cases, case, rom):
     return phases(rom) if callable(phases) else phases
 
 
+def source_save(args, rom, case, phase):
+    """The save the case definition has this phase start from."""
+    return args.workdir / phase.save.format(rom=rom, retail=RETAIL[ROMS[rom][1]], case=case) / "game.sav"
+
+
+def receipt_problems(args, rom, case, phase):
+    """What is wrong with a Continue phase's source save or its receipt."""
+    if not phase.save:
+        return ["the case names no source save"]
+    source = source_save(args, rom, case, phase)
+    name = source.relative_to(args.workdir).as_posix()
+    receipt = phase_folder(args, rom, case, phase) / RECEIPT
+    problems, digest = [], None
+    if not source.is_file():
+        problems.append(f"no source save {name}")
+    if not receipt.is_file():
+        problems.append(f"no {RECEIPT} receipt")
+    else:
+        digest = DIGEST.fullmatch(receipt.read_bytes())
+        if not digest:
+            problems.append(f"{RECEIPT} does not hold exactly one SHA-256 digest")
+    if not problems and digest[1].decode() != hashlib.sha256(source.read_bytes()).hexdigest():
+        problems.append(f"{RECEIPT} does not match source save {name}")
+    return problems
+
+
 def judge_case(args, rom, case, phases):
     problems = []
     for phase in phases:
         log = phase_folder(args, rom, case, phase) / "run.log"
-        if not log.exists():
-            problems.append(f"{phase.name}: no log")
-            continue
-        problems += [f"{phase.name}: {p}" for p in judge(phase, log.read_text(errors="replace"))]
+        found = judge(phase, log.read_text(errors="replace")) if log.exists() else ["no log"]
+        if continues(phase):
+            found += receipt_problems(args, rom, case, phase)
+        problems += [f"{phase.name}: {p}" for p in found]
     return problems
 
 
@@ -587,10 +618,14 @@ def replay(args, cases, selected):
     # version -> [results, failed, edited, badly formed, boundary, Continue-evidence,
     #             out-of-range and byte-limit copies]
     games = {}
+    receipts = unmatched = 0
     before = {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in args.workdir.rglob("run.log")}
     for rom, case in selected:
         phases = phases_for(cases, case, rom)
         problems = judge_case(args, rom, case, phases)
+        for phase in filter(continues, phases):
+            receipts += 1
+            unmatched += bool(receipt_problems(args, rom, case, phase))
         totals["unchanged"] += 1
         totals["failed"] += bool(problems)
         edits = accepted = 0
@@ -650,6 +685,8 @@ def replay(args, cases, selected):
         print(f"replay {version}: {results} results ({failed} failed), {edits} edited copies, "
               f"{forms} badly formed copies, {boundary} boundary copies, {evidence} Continue-evidence copies, "
               f"{above} out-of-range copies, {limit} byte-limit copies")
+    print(f"replay receipts: {receipts} Continue phases, {receipts - unmatched} matching their source save, "
+          f"{unmatched} failed")
     print(f"replay: {totals['unchanged']} unchanged ({totals['failed']} failed), {totals['edits']} edited or "
           f"mislabeled copies ({totals['accepted']} accepted), {totals['forms']} badly formed copies "
           f"({totals['formed']} accepted), {totals['boundary']} boundary copies ({totals['bounded']} accepted), "
