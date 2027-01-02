@@ -2475,7 +2475,14 @@ u8 AbilityBattleEffects(u8 caseID, u8 battler, u8 ability, u8 special, u16 moveA
         }
 
         if (effect && caseID < ABILITYEFFECT_CHECK_OTHER_SIDE && gLastUsedAbility != 0xFF)
+        {
+#ifdef FIRELEAF_DEFINITIVE
+            // Callers pass battler 0 for Intimidate, not the Pokemon that has it.
+            if (caseID == ABILITYEFFECT_INTIMIDATE1)
+                battler = gBattleStruct->intimidateBattler;
+#endif
             RecordAbilityBattle(battler, gLastUsedAbility);
+        }
     }
 
     return effect;

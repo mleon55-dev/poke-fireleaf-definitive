@@ -2537,6 +2537,57 @@ The historical evidence below comes from EarthBrown's English FireRed 1.1 builds
   - [ ] Real turns do not cover Fly, Dig, Counter or the lookup guards, or a switch that replaces a fainted Pokémon.
   - [ ] The untested modes, hardware, link and Pal Park items listed under **Foresight AI**.
 
+- [x] **AI Ability record after a foe's Intimidate** — Do not record a foe's Intimidate as the player side's Ability. **Reviewed by Codex on 2027-01-01.**
+
+  **Source review.** The switch-in callers (`TryDoEventsBeforeFirstTurn` in `src/battle_main.c`, and the faint-handling step of `HandleFaintedMonActions` in `src/battle_util.c`) call `AbilityBattleEffects(ABILITYEFFECT_INTIMIDATE1, 0, ...)`. Its last step records the Ability against that argument, battler 0, the player's left Pokémon. The user of Intimidate is `gBattleStruct->intimidateBattler`. Without `BUGFIX`, only player-side records are kept, one per side, and `get_ability AI_TARGET` returns a non-zero record for either player battler. So after a foe's Intimidate the AI read `ABILITY_INTIMIDATE` for both. The record lasts until that Pokémon faints or another event writes over it.
+
+  The AI then misses every `get_ability AI_TARGET` rule, including Volt Absorb, Water Absorb, Flash Fire, Wonder Guard and Levitate in `AI_CBM_CheckIfNegatesType` (`data/battle_ai_scripts.s`). The type-effectiveness check before it does not cover the last two: `Cmd_if_type_effectiveness` discards the flags `TypeCalc` returns, and neither Ability changes the damage it reads.
+
+  **The other caller with battler 0.** `ABILITYEFFECT_TRACE` records the copied Ability, which is on a player Pokémon whichever side has Trace, so that record is right and is unchanged. `ABILITYEFFECT_INTIMIDATE2` has no caller.
+
+  **Fix.** Under `FIRELEAF_DEFINITIVE`, `AbilityBattleEffects` records Intimidate against `intimidateBattler`. The player's own Intimidate is recorded as before; a foe's is not recorded. Link battles are unaffected: only the trainer and wild AI read the record, and no link controller runs it.
+
+  **Regression.** `tests/intimidateai/run.py` fights a real trainer battle in FireRed and LeafGreen with AI flags 7. The foe is a level 30 Gyarados (Intimidate only) holding the move under test and Dream Eater, which always scores 92 against an awake target; a move the AI knows is absorbed scores 88, and one it knows Levitate or Wonder Guard stops scores 90. The player's Pokémon are level 50. The party comes from debugger calls, and the trainer's table entry is patched in the emulator's ROM copy. Intimidate runs in the game's own code. The Water Absorb, Trace, switch-in, player-Intimidate and left-hand doubles rows write no battle state. The other rows write the AI's moves and, where the target changes, its species, types and Ability as the AI starts to decide. Rows other than `water-absorb-unforced` fix the AI's doubles target, Ability guess, random scoring branches and tie-break.
+
+  | Case | Retail 1.1 and pre-fix: score, move | Definitive: score, move |
+  | --- | --- | --- |
+  | Surf into Water Absorb (forced and unforced rolls) | 100, Surf | 88, Dream Eater |
+  | Thunderbolt into Volt Absorb; Flamethrower into Flash Fire | 100, used | 88, Dream Eater |
+  | Earthquake into Levitate; Surf into Wonder Guard | 100, used | 90, Dream Eater |
+  | Doubles, both AI Pokémon (the right-hand one has no Intimidate), left Water Absorb and right Volt Absorb targets | 100, used | 88, Dream Eater |
+  | Gyarados sent in after the lead faints | 100, Surf | 88, Dream Eater |
+  | Controls: player's own Intimidate; foe's Trace | 100; 88 | same |
+
+  On 2027-01-01 in mGBA 0.11.0, all 36 verdicts per game met expectations: 12 cases each on retail 1.1, the pre-fix Definitive and the fixed Definitive, in FireRed and LeafGreen. The pre-fix build failed the Definitive expectations in the nine affected cases per game, with retail's values, and passed the three unaffected ones. Retail and pre-fix ROMs are the shared builds of `e292a9818`, whose sources match the base commit `7f0be15b0`. The `COMPARE=1` rev1 builds with this change matched retail in both games. Fixed ROM SHA-1: FireRed `786ac95ff364ca6606da03b1103b007d2ea3c27a`; LeafGreen `524f1dfa31c2bbd2abb1b88936e08105fdfac635`. Logs and screenshots are in the shared queue's `archive/ai-intimidate/` (`run-001` red, before the Levitate and Wonder Guard rows were corrected; `run-002` builds; `run-003` all three ROMs).
+
+  Live run, after `make compare_firered_rev1` and `make fireleafdefinitive_firered`: `python tests/intimidateai/run.py`. For LeafGreen add `--game lg --retail pokeleafgreen_rev1 --fixed pokefireleafdefinitive_leafgreen`. `--prefix` takes a pre-fix ROM.
+
+  **Runner checks.** The live run and the offline replay share one validator. A session's log must hold exactly one `started|1` as its first record, exactly one `done|1` as its last and no logged `error`; otherwise the runner exits nonzero even when every row matches. Every AI decision's target is judged too: battler 0 in singles, and the row's target (0 left, 2 right) for both AI Pokémon in doubles.
+
+  The log is also invalid if a `row` is not one of the session's or repeats a name, if a `decide` is outside a row (before the first, under an unknown one, or after `done`), if a battler has a second `chosen` in one row, or if a `decide`, `chosen` or `mon` record lacks a field or holds a non-number, or a `decide` target is not a battler 0–3. The message names the build, game, session, record number and row. A repeated row's targets are all still judged and each battler's first `chosen` stays, so a later record cannot hide an earlier one. Other logs are judged as usual.
+
+  Offline replay of the `run-003` logs, with `ARCHIVE` the shared queue's `archive/ai-intimidate/run-003`. It reads the logs of all three builds and starts nothing:
+
+  ```
+  python -B tests/intimidateai/run.py --replay ARCHIVE/work-fr --game fr
+  python -B tests/intimidateai/run.py --replay ARCHIVE/work-lg --game lg
+  python -B tests/intimidateai/controls.py --archive ARCHIVE
+  ```
+
+  On 2027-01-01, with the row and record checks above, the replay met all 72 verdicts, 36 per game, including the nine pre-fix failures per game with retail's values; its verdict lines are identical to those of the original run. The controls passed 112/112, 56 per game. They damage scratch copies: missing, false, duplicate and misplaced markers, records after `done`, logged errors, a missing or empty log, wrong targets with scores and chosen moves left as logged, decisions outside a row, identical and target-hiding repeated rows, a second chosen move before or after the real one (singles, doubles and in a repeated row), and malformed targets and chosen moves. Each exits nonzero with the intended diagnostic and verdict changes and nothing on stderr, and unchanged copies pass. Against the validator as it was before these checks, the 64 older controls passed and the 48 new ones failed. The SHA-256 of all 358 files in `run-003` was the same before and after. The replay does not check which ROM or script produced a log. No ROM was built, no stub assembled and mGBA was not started: the revised live path has not run in mGBA.
+
+  Runner limits, read from the code and not changed: only a battler's first `decide` in a row has its scores and history judged (later ones only their target); the first `mon` wins; unknown record kinds, such as a misspelled `decide`, and `chosen` or `mon` records before the first row are ignored.
+
+  Seen during testing, not changed: the record is still one per side, so the player's own Intimidate, or any other recorded Ability, applies to both player Pokémon in doubles.
+
+  Also seen, not changed: `Cmd_if_type_effectiveness` does not report Levitate or Wonder Guard immunity to any AI rule.
+
+  Still open:
+
+  - [ ] Trainer Tower, where this was first logged, has not been verified on the fixed ROM. e-Reader and Battle Tower battles were not rerun either. The shared record point covers them; only ordinary trainer battles with AI flags 7 were tested.
+  - [ ] Other `get_ability` rules (Soundproof, status and stat-drop immunities) have no case of their own.
+  - [ ] Hardware, cable, wireless, linked battles and Pal Park.
+
 ## Preserved glitches
 
 - **Nugget Bridge** — Keep the original repeatable Nugget exploit after losing to the Rocket and returning. Exclude the one-time reward fix from EarthBrown.
