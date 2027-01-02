@@ -38,6 +38,10 @@ Batches:
   mirrors    the other player side cases of run.py in the right slot
   paths      revival of the fainted partner, ways a foe can faint, and injected
              foe slot checks
+  collision  two foe slots end up holding the same party member, so the second
+             one to faint is already marked as given Exp. The fixture trainer
+             has four Pokemon, which no retail double battle trainer has: this
+             is not a natural reproduction. Not part of --archive.
 
 Stock is the control. The fixture and roll setup are described in
 lightning_rod_test.lua.
@@ -70,8 +74,8 @@ def load_runner():
 lr = load_runner()
 
 EXTRA_SYMBOLS = """gBattlerPartyIndexes gBattlerAttacker gBattlerFainted gPartyMenu gStringVar4 AddBagItem
-SetMonData Cmd_getexp gActiveBattler gLastLandedMoves""".split()
-EXTRA_SITES = ["FindMonThatAbsorbsOpponentsMove"]
+SetMonData Cmd_getexp gActiveBattler gLastLandedMoves gEnemyParty BtlController_EmitChosenMonReturnValue""".split()
+EXTRA_SITES = ["FindMonThatAbsorbsOpponentsMove", "Cmd_forcerandomswitch"]
 EXISTING = list(lr.CASES) + list(lr.LEFTOVER_CASES)
 lr.SITES += EXTRA_SITES
 lr.SYMBOLS += EXTRA_SITES + EXTRA_SYMBOLS
@@ -109,8 +113,13 @@ REVIVE_CASES = ["revive-left", "revive-right", "revive-cleared-left", "revive-cl
 FOE_CASES = ["foe-direct-left", "foe-direct-right", "foe-after-player-left", "foe-after-player-right",
              "foe-selfdestruct-left", "foe-endturn-left", "foe-spikes-left"]
 INJECTED_CASES = ["injected-rod-left", "injected-rod-right", "injected-shadowtag-left", "injected-magnetpull-left"]
+COLLISION_CASES = ["collision-cleared-right", "collision-live-right", "collision-right", "collision-left"]
+# The records of one collision menu, in the order turnMenu in lightning_rod_test.lua logs them.
+SNAPSHOT = ("menu", "slots|menu", "items", "pp", "party|0", "party|1", "party|2", "index", "ids", "flags", "foes")
 BATCHES = {"existing": EXISTING, "abilities": ABILITY_CASES, "mirrors": MIRROR_CASES,
-           "paths": REVIVE_CASES + FOE_CASES + INJECTED_CASES}
+           "paths": REVIVE_CASES + FOE_CASES + INJECTED_CASES, "collision": COLLISION_CASES}
+# The batches the archived matrix was recorded with, which --archive counts.
+ARCHIVE_BATCHES = ["existing", "abilities", "mirrors", "paths"]
 LABELS = ("stock", "fixed")
 STALL_LIMIT = 3  # stalled runs in a row that end the batch
 
@@ -126,7 +135,7 @@ FINAL = {
         ("run-007", "firered-cases", ["chosen-vacant-right"], []),
         ("run-003", "firered-paths", "paths", []),
     ],
-    "leafgreen": [("run-008", f"leafgreen-{batch}", batch, []) for batch in BATCHES],
+    "leafgreen": [("run-008", f"leafgreen-{batch}", batch, []) for batch in ARCHIVE_BATCHES],
 }
 # Why a folder's own results for the replaced cases are not counted. Both
 # causes were in the test, not the game.
@@ -153,12 +162,13 @@ def follow(log, functions):
         elif kind == "slots" and fields[0] == "menu":
             values = [int(v) for v in fields[1:]]
             menus[-1]["slots"] = [dict(zip(lr.SLOT, values[4 * b:4 * b + 4])) for b in range(4)]
-        elif kind in ("items", "pp", "index", "ids", "flags"):
+        elif kind in ("items", "pp", "index", "ids", "flags", "foes"):
             menus[-1][kind] = [int(v) for v in fields]
         elif kind == "party":
             index, *values = (int(v) for v in fields)
             menus[-1]["party"][index] = dict(zip(("species", "item", "abilityNum", "hp", "maxHP", "id"), values))
-        elif kind in ("act", "asked", "revived", "same-turn", "inject", "switched", "getexp", "absorb"):
+        elif kind in ("act", "asked", "revived", "same-turn", "inject", "switched", "getexp", "absorb",
+                      "pick", "expmark", "faintcheck"):
             events.append((len(menus), kind, [int(v) for v in fields]))
         elif kind == "write":
             battler, pc, value = fields
@@ -502,13 +512,291 @@ def judge_injected(label, name, seen):
     return problems, detail
 
 
+def collision_switches(name):
+    """(battler, party index) of each foe AI switch choice a collision case must make."""
+    slot = 1 if name.endswith("left") else 3
+    other = 4 - slot
+    # Both voluntary switches, then battler 1's replacement for Shedinja.
+    switches = [(1, 2), (3, 0)] + ([] if "cleared" in name else [(1, 0)])
+    # The bench, sent in as the other battler is knocked out twice.
+    return switches + [(other, 1), (other, 3)]
+
+
+def collision_evidence(label, name):
+    """The switch picks, Exp. marks, faint checks and Thunderbolt of one case.
+
+    In log order, as (menus logged so far, record, values), taken from the R6
+    logs. The no Spikes and living holder controls have their own sequences.
+    """
+    cleared, live = "cleared" in name, "live" in name
+    slot = 1 if name.endswith("left") else 3
+    other = 4 - slot
+
+    def faint(turn, battler, index, marked):
+        """One faint being handled: givenExpMons before and after Cmd_getexp."""
+        after = marked | 1 << index
+        return [(turn, kind, (battler, index, bits)) for kind, bits in
+                (("faintcheck", marked), ("expmark", marked), ("expmark", after), ("faintcheck", after))]
+
+    def pick(turn, battler, chosen, held, pending):
+        """held and pending are given as (the picking battler's, its partner's)."""
+        if battler == 3:
+            held, pending = held[::-1], pending[::-1]
+        return (turn, "pick", (battler, chosen, *held, *pending))
+
+    records = [(4, "pick", (1, 2, 3, 1, 2, 6)), (4, "pick", (3, 0, 3, 1, 2, 0))]
+    if cleared:
+        records += faint(6, 1, 2, 0) + [pick(6, 1, 1, (2, 0), (1, 6))]
+        records += faint(7, 1, 1, 4) + [pick(7, 1, 3, (1, 0), (3, 6))]
+        records += faint(8, slot, 0, 6)
+    else:
+        # Shedinja faints to Spikes and its replacement takes the pending member.
+        records += [(5, "expmark", (3, 1, 0)), (5, "expmark", (1, 2, 4)), (5, "pick", (1, 0, 2, 1, 0, 0))]
+        records += faint(6, other, 0, 4) + [pick(6, other, 1, (0, 0), (1, 6))]
+        records += faint(7, other, 1, 5) + [pick(7, other, 3, (1, 0), (3, 6))]
+        if not live:  # the second copy faints: seen marked, so Cmd_getexp is skipped
+            records.append((8, "faintcheck", (slot, 0, 7)))
+    probe = 8 if live else 9
+    drawn = live or (not cleared and label == "stock")
+    records.append((probe, "act", (2, lr.THUNDERBOLT, slot if drawn else other)))
+    if drawn:
+        records.append((probe, "redirect", ()))
+    return records
+
+
+def recorded_evidence(seen):
+    """The same records as one log has them."""
+    records = []
+    for turn, kind, fields in seen["follow"]["events"]:
+        if kind in ("pick", "expmark", "faintcheck") or (kind == "act" and fields[1] == lr.THUNDERBOLT):
+            records.append((turn, kind, tuple(fields)))
+        elif kind == "msg" and any(lr.MESSAGE in text for text in fields[1:]):
+            records.append((turn, "redirect", ()))
+    return records
+
+
+def evidence_order(label, name, seen):
+    found, wanted = recorded_evidence(seen), collision_evidence(label, name)
+    if found == wanted:
+        return []
+    at = next((i for i, (a, b) in enumerate(zip(found, wanted)) if a != b), min(len(found), len(wanted)))
+    return [f"event order: entry {at + 1} is {found[at] if at < len(found) else 'missing'}, "
+            f"wanted {wanted[at] if at < len(wanted) else 'no further entry'}"]
+
+
+def collision_hp(name, menus):
+    """The menu, slot and party records must give one HP for each Pokemon.
+
+    One exception, which the fixture makes on purpose: with Spikes both foe
+    slots hold party index 0 at menu 6. The party record then follows the copy
+    sent out last (slot 3). Once the other copy has fainted, the party record is
+    0 and the copy in the slot under test keeps the battle HP it had at menu 6.
+    """
+    spikes = "cleared" not in name
+    slot = 1 if name.endswith("left") else 3
+    problems, kept = [], None
+    for number, menu in enumerate(menus, 1):
+        foes, index = menu["foes"], menu["index"]
+        hp = [menu["slots"][b]["hp"] for b in range(4)]
+
+        def wrong(text):
+            problems.append(f"HP disagrees at menu {number}: {text}")
+
+        if min(foes) < 0 or foes[4:] != [0, 0]:
+            wrong(f"the foe party record is not four Pokemon: {foes}")
+            continue
+        if menu["hp"] != hp:
+            wrong(f"menu record {menu['hp']}, slot records {hp}")
+        for battler in (0, 2):
+            member = menu["party"].get(index[battler])
+            if member is None or member["hp"] != hp[battler]:
+                wrong(f"slot {battler} HP {hp[battler]}, party member {index[battler]} {member}")
+        shared = index[1] == index[3]
+        if shared != (spikes and number == 6) or (shared and index[1] != 0):
+            wrong(f"foe slots hold party indexes {index[1]} and {index[3]}")
+        elif shared:
+            kept = hp[slot]
+            if min(hp[1], hp[3]) <= 0 or foes[0] != hp[3]:
+                wrong(f"shared party index 0 has HP {foes[0]}, slots 1 and 3 have {hp[1]} and {hp[3]}")
+        else:
+            for battler in (1, 3):
+                member = index[battler]
+                if member >= 4:
+                    wrong(f"slot {battler} holds party index {member}")
+                elif battler == slot and kept is not None and member == 0 and not menu["slots"][slot]["absent"]:
+                    if foes[0] != 0 or hp[slot] != kept:
+                        wrong(f"the copy left in slot {slot} has HP {hp[slot]} and its party record {foes[0]}, "
+                              f"wanted {kept} and 0")
+                elif foes[member] != hp[battler]:
+                    wrong(f"slot {battler} HP {hp[battler]}, foe party member {member} HP {foes[member]}")
+    return problems
+
+
+def completion_marker(log):
+    """"continued|1" once, after all the probe evidence: right before "done|1"."""
+    lines = log.read_text(errors="replace").splitlines()
+    found = [(number, line) for number, line in enumerate(lines, 1) if line.split("|")[0] == "continued"]
+    if found == [(len(lines) - 1, "continued|1")]:
+        return []
+    return [f"completion marker: wanted one 'continued|1' at line {len(lines) - 1}, right before 'done|1', "
+            f"found {found}"]
+
+
+def snapshot_order(log):
+    """Each menu snapshot of a collision log must be in the order it was written.
+
+    turnMenu in lightning_rod_test.lua logs the SNAPSHOT records one after the
+    other without letting the game run, so no event can fall among them and no
+    two can change places. An event moved there keeps its menu count and its
+    order among the other events. validate() has already found each record once
+    for every menu.
+    """
+    lines = log.read_text(errors="replace").splitlines()
+    starts = [number for number, line in enumerate(lines) if line.split("|")[0] == "menu"]
+    for menu, start in enumerate(starts, 1):
+        for number, wanted in enumerate(SNAPSHOT, start):
+            kind, *fields = lines[number].split("|")
+            if (f"{kind}|{fields[0]}" if kind in ("slots", "party") else kind) != wanted:
+                return [f"menu snapshot {menu} is broken: line {number + 1}, wanted the {wanted!r} record, "
+                        f"found {lines[number][:40]!r}"]
+    return []
+
+
+def negative_values(menus):
+    """No menu snapshot can hold a negative party index or HP.
+
+    The script reads both as unsigned. Python would resolve a negative index to
+    an entry counted from the end, and records that agree on a negative HP
+    would pass collision_hp.
+    """
+    for number, menu in enumerate(menus, 1):
+        if min(menu["index"]) < 0:
+            return [f"negative party index at menu {number}: {menu['index']}"]
+        records = {"menu": menu["hp"], "battler": [slot["hp"] for slot in menu["slots"]],
+                   "player party": [member["hp"] for _, member in sorted(menu["party"].items())],
+                   "foe party": menu["foes"]}
+        found = [f"{record} record {values}" for record, values in records.items() if min(values) < 0]
+        if found:
+            return [f"negative HP at menu {number}: {', '.join(found)}"]
+    return []
+
+
+def judge_collision(label, name, seen):
+    cleared, live = "cleared" in name, "live" in name
+    slot = 1 if name.endswith("left") else 3
+    other = 4 - slot
+    menus = seen["follow"]["menus"]
+    wanted_menus = 9 if live else 10
+    if "continued" not in seen or len(menus) != wanted_menus:
+        return [f"battle did not continue: {len(menus)} menus, wanted {wanted_menus}"], ""
+    problems = []
+    for menu in menus:
+        problems += flag_checks(menu)
+    problems += evidence_order(label, name, seen)
+    problems += collision_hp(name, menus)
+    if events(seen, "inject"):
+        problems.append("the fixture wrote givenExpMons")
+
+    # Roar moves foe party index 3 into battler 1, then both foes switch in turn 5.
+    if [menus[0]["index"][b] for b in (1, 3)] != [0, 1] or [menus[1]["index"][b] for b in (1, 3)] != [3, 1]:
+        problems.append(f"Roar did not set up the slots: {menus[0]['index']} then {menus[1]['index']}")
+    picks = [fields for _, fields in events(seen, "pick")]
+    chosen = [(p[0], p[1]) for p in picks]
+    if chosen != collision_switches(name):
+        problems.append(f"foe switch choices {chosen}, wanted {collision_switches(name)}")
+    elif not cleared and (picks[2][4], picks[2][5]) != (0, 0):
+        problems.append(f"the replacement did not take the pending switch's member: {picks[2]}")
+    after = menus[5]
+    held = [after["index"][1], after["index"][3]]
+    if cleared:
+        if held != [2, 0]:
+            problems.append(f"the control should hold party indexes [2, 0], holds {held}")
+    else:
+        same = after["ids"][1] == after["ids"][3] and after["slots"][1]["species"] == after["slots"][3]["species"] == 111
+        if held != [0, 0] or not same:
+            problems.append(f"the foe slots are not duplicated: party indexes {held}, species "
+                            f"{[after['slots'][b]['species'] for b in (1, 3)]}")
+        if not [f for _, f in events(seen, "expmark") if f[:2] == [1, 2] and f[2] & 4]:
+            problems.append("Cmd_getexp did not mark Shedinja after Spikes")
+    if bool(after["flags"][1] & 4) == cleared:
+        problems.append(f"givenExpMons {after['flags'][1]} after the switches")
+    if after["flags"][1] & 1:
+        problems.append("party index 0 was marked before any Rhyhorn fainted")
+
+    probe, end = menus[-2], menus[-1]
+    bolts = [f for _, f in events(seen, "act") if f[:2] == [2, lr.THUNDERBOLT]]
+    stale = not cleared and not live and label == "stock"
+    drawn = stale or live
+    living = slot if live else other
+    target = slot if drawn else other
+    if len(bolts) != 1 or bolts[0][2] != target:
+        problems.append(f"Thunderbolt target {bolts}, wanted {target}")
+    aimed = other
+    lost = probe["hp"][aimed] - end["hp"][aimed]
+    message = any(lr.MESSAGE in t for _, fields in events(seen, "msg") for t in fields[1:])
+    if (lost != 0 if drawn else lost <= 0) or message != drawn:
+        problems.append(f"the other foe lost {lost} HP, Lightning Rod message {message}")
+    if probe["index"][aimed] != 3 or end["index"][aimed] != 3:
+        problems.append(f"the Thunderbolt target changed: party indexes {probe['index']} then {end['index']}")
+
+    rod = (lr.LIGHTNING_ROD, CHARCOAL)
+    detail = f"slot{slot} "
+    if live:
+        now = probe["slots"][slot]
+        if now["hp"] == 0 or now["absent"] or slot_state(probe, slot) != rod or probe["index"][slot] != 0:
+            problems.append(f"slot {slot} is not the living second Rhyhorn: {now}, {slot_state(probe, slot)}")
+        if slot_state(end, slot) != rod or end["slots"][slot]["hp"] == 0:
+            problems.append(f"the living holder changed: {end['slots'][slot]}, {slot_state(end, slot)}")
+        if not probe["flags"][1] & 1 or probe["foes"][0] != 0:
+            problems.append(f"the first Rhyhorn had not fainted: givenExpMons {probe['flags'][1]}, "
+                            f"foe HP {probe['foes']}")
+        detail += f"living(party=0 hp={now['hp']} party_hp={probe['foes'][0]})"
+    else:
+        before, after_ko = menus[7], menus[8]
+        turn = 8
+        now = before["slots"][slot]
+        if now["hp"] == 0 or before["index"][slot] != 0 or slot_state(before, slot) != rod:
+            problems.append(f"slot {slot} did not hold a living Rhyhorn before the knockout: {now}")
+        if bool(before["flags"][1] & 1) == cleared:
+            problems.append(f"givenExpMons {before['flags'][1]} before the knockout")
+        for menu in (after_ko, end):
+            gone = menu["slots"][slot]
+            if gone["hp"] != 0 or not gone["absent"] or menu["slots"][other]["absent"]:
+                problems.append(f"slot {slot} is not the vacant foe slot: absent flags {menu['flags'][0]}")
+            if menu["index"][slot] != 0 or menu["index"][other] != 3:
+                problems.append(f"party indexes {menu['index']} after the knockout")
+            wanted = rod if stale else (0, 0)
+            if slot_state(menu, slot) != wanted:
+                problems.append(f"vacant foe slot {slot} has ability and item {slot_state(menu, slot)}, "
+                                f"wanted {wanted}")
+        checks = [f for _, f in events(seen, "faintcheck") if f[0] == slot and f[1] == 0]
+        # The second Rhyhorn's faint is the last one recorded for this slot and index.
+        if not checks or bool(checks[-1 if not cleared else 0][2] & 1) == cleared:
+            problems.append(f"givenExpMons as the faint was first handled: {checks}")
+        wrote = writers(seen, slot, turn)
+        if events(seen, "nowatch"):
+            problems.append("no watchpoint: what cleared the slot was not recorded")
+        elif cleared and "Cmd_getexp" not in wrote:
+            problems.append(f"the slot was not cleared by Cmd_getexp: {sorted(wrote)}")
+        elif stale and wrote & {"Cmd_getexp", "HandleFaintedMonActions"}:
+            problems.append(f"the slot was written although the data should stay: {sorted(wrote)}")
+        elif not cleared and not stale and ("HandleFaintedMonActions" not in wrote or "Cmd_getexp" in wrote):
+            problems.append(f"the slot was not cleared by HandleFaintedMonActions alone: {sorted(wrote)}")
+        detail += (f"vacant(party=0 ability,item={slot_state(after_ko, slot)} givenExp={after_ko['flags'][1]} "
+                   f"wrote={sorted(wrote)})")
+    return problems, detail + f" switches={chosen} target={bolts[0][2] if bolts else None} other foe lost={lost}"
+
+
 def evaluate(label, name, log, functions, refs):
     """(problems, detail, parsed log) of one case on one build.
 
     The parsed log is None when the log cannot be judged, so that no other case
     is compared with it.
     """
-    problems = lr.validate(log, follow=True, required=lr.needed(name))
+    collision = name in COLLISION_CASES
+    problems = lr.validate(log, follow=True, required=lr.needed(name), menu_records=("foes",) if collision else ())
+    if not problems and collision:
+        problems = completion_marker(log) or snapshot_order(log)
     if problems:
         return problems, "", None
     try:
@@ -518,6 +806,10 @@ def evaluate(label, name, log, functions, refs):
 
 
 def judge_log(label, name, seen, refs):
+    if name in COLLISION_CASES:
+        refused = negative_values(seen["follow"]["menus"])
+        if refused:  # before any record is looked up by a party index
+            return refused, "", None
     problems = ownership(seen)
     if name in REVIVE_CASES:
         more, detail = judge_revive(label, name, seen)
@@ -525,6 +817,8 @@ def judge_log(label, name, seen, refs):
         more, detail = judge_foe(label, name, seen)
     elif name in INJECTED_CASES:
         more, detail = judge_injected(label, name, seen)
+    elif name in COLLISION_CASES:
+        more, detail = judge_collision(label, name, seen)
     elif name in lr.CASES:
         more, detail = lr.judge(label, name, seen)
         if label != "stock":
@@ -728,7 +1022,25 @@ def drop(predicate):
 def edits(label, name, lines):
     """(edit name, edited log, text the failure must contain) for one passing log."""
     out = []
-    if name in REVIVE_CASES:
+    if name in COLLISION_CASES:
+        slot = 1 if name.endswith("left") else 3
+        cleared, live = "cleared" in name, "live" in name
+        stale = not cleared and not live and label == "stock"
+        if live:
+            out.append(("drop-ability", edit(lines, 8, set_slot(slot, 1, lambda v: 0)), "living second Rhyhorn"))
+        else:
+            out.append(("drop-stale" if stale else "retain-stale",
+                        edit(lines, 9, set_slot(slot, 1, lambda v: 0 if stale else 31)), "vacant foe slot"))
+            out.append(("move-absent", edit(lines, 9, move_absent(slot, 4 - slot)), "not the vacant foe slot"))
+        if not cleared:
+            def unpair(fields):
+                if fields[0] == "index":
+                    fields = fields[:4] + ["1"]
+                return fields
+            out.append(("no-duplicate", edit(lines, 6, unpair), "not duplicated"))
+        out.append(("no-switch-choices", edit(lines, 0, drop(lambda f: f[0] == "pick")), "foe switch choices"))
+        out.append(("injected", lines[:1] + ["inject|0|1"] + lines[1:], "fixture wrote givenExpMons"))
+    elif name in REVIVE_CASES:
         slot = 2 if name.endswith("right") else 0
         stale = label == "stock" and "cleared" not in name
         out.append(("retain-stale" if not stale else "drop-stale",
@@ -780,6 +1092,103 @@ def edits(label, name, lines):
             out.append(("no-absorb-check", edit(lines, 0, drop(lambda f: f[0] == "absorb")), "did not weigh"))
         if base in LOOKUP and name not in EXISTING:
             out.append(("no-lookup", edit(lines, 0, drop(lambda f: f[0] == "lookup")), "no lookup"))
+    return out
+
+
+def collision_controls(label, name, lines):
+    """(control name, edited log, reason) for the order, HP and completion checks.
+
+    Made from a passing collision log, and counted apart from edits().
+    """
+    cleared, live = "cleared" in name, "live" in name
+    slot = 1 if name.endswith("left") else 3
+    other = 4 - slot
+    drawn = live or (not cleared and label == "stock")
+    last = sum(line.startswith("menu|") for line in lines)
+    probe = [line for line in lines if line.startswith("menu|")][-2].split("|")
+    probed = int(probe[1 + other])
+    out = []
+
+    def add(kind, edited, reason):
+        out.append((kind, edited, reason))
+
+    def before_end(rest, moved):
+        """rest with moved put after the final menu's records."""
+        return rest[:-2] + moved + rest[-2:]
+
+    def late(kind, match):
+        add(kind, before_end([l for l in lines if not match(l)], [l for l in lines if match(l)]), "event order")
+
+    def find(prefix, start=0):
+        return next(i for i in range(start, len(lines)) if lines[i].startswith(prefix))
+
+    def at_menu(number, change):
+        """change(fields) gives the records that replace one record of one menu."""
+        result, count = [], 0
+        for line in lines:
+            fields = line.split("|")
+            count += fields[0] == "menu"
+            result += ["|".join(f) for f in change(fields)] if count == number else [line]
+        return result
+
+    def put(fields, position, value):
+        return fields[:position] + [str(value(int(fields[position])))] + fields[position + 1:]
+
+    def hp(value, battler, menu=False, slots=False, party=None):
+        """Rewrite one HP in the chosen records of a menu."""
+        def change(fields):
+            if menu and fields[0] == "menu":
+                fields = put(fields, 1 + battler, value)
+            if slots and fields[:2] == ["slots", "menu"]:
+                fields = put(fields, 2 + 4 * battler, value)
+            if party is not None and fields[0] == "foes":
+                fields = put(fields, 1 + party, value)
+            return [fields]
+        return change
+
+    def foe_record(copies):
+        return lambda fields: copies(fields) if fields[0] == "foes" else [fields]
+
+    late("order-picks", lambda l: l.startswith("pick|"))
+    late("order-expmarks", lambda l: l.startswith("expmark|"))
+    late("order-faintchecks", lambda l: l.startswith("faintcheck|"))
+    late("order-thunderbolt", lambda l: l.startswith(f"act|2|{lr.THUNDERBOLT}|"))
+    if drawn:
+        late("order-redirect", lambda l: l.startswith("msg|") and lr.MESSAGE in l)
+    first = find("faintcheck|")
+    mark = find("expmark|", first)
+    swapped = list(lines)
+    swapped[first], swapped[mark] = swapped[mark], swapped[first]
+    add("order-within-turn", swapped, "event order")
+    add("order-missing", lines[:first] + lines[first + 1:], "event order")
+    add("order-extra", before_end(lines, [f"faintcheck|{slot}|0|7"]), "event order")
+
+    add("hp-missing", at_menu(last, foe_record(lambda f: [])), "no foes record")
+    add("hp-duplicate", at_menu(last, foe_record(lambda f: [f, f])), "second foes record")
+    add("hp-malformed", at_menu(last, foe_record(lambda f: [f[:-1]])), "foes record has 5 fields")
+    add("hp-menu", at_menu(last, hp(lambda v: v - 1, other, menu=True)), "HP disagrees")
+    add("hp-slot", at_menu(last, hp(lambda v: v + 1, other, slots=True)), "HP disagrees")
+    add("hp-party", at_menu(last, hp(lambda v: v + 1, other, party=3)), "HP disagrees")
+    everywhere = {"menu": True, "slots": True, "party": 3}
+    add("hp-increase", at_menu(last, hp(lambda v: probed + 1, other, **everywhere)), "the other foe lost")
+    add("hp-damage-flip", at_menu(last, hp(lambda v: probed - 1 if drawn else probed, other, **everywhere)),
+        "the other foe lost")
+    add("hp-target", at_menu(last, lambda f: [put(f, 1 + other, lambda v: 2)] if f[0] == "index" else [f]),
+        "Thunderbolt target changed")
+    if not cleared:
+        survivor = int([line for line in lines if line.startswith("menu|")][6].split("|")[1 + slot])
+        add("hp-shared", at_menu(6, hp(lambda v: v + 1, slot, party=0)), "shared party index 0")
+        add("hp-orphan", at_menu(7, hp(lambda v: v - 1, slot, menu=True, slots=True)), "copy left in slot")
+        add("hp-orphan-party", at_menu(7, hp(lambda v: survivor, slot, party=0)), "copy left in slot")
+
+    at = find("continued|")
+    without = lines[:at] + lines[at + 1:]
+    final = max(i for i, line in enumerate(without) if line.startswith("menu|"))
+    add("done-false", lines[:at] + ["continued|0"] + lines[at + 1:], "completion marker")
+    add("done-missing", without, "completion marker")
+    add("done-duplicate", lines[:at] + [lines[at]] + lines[at:], "second continued record")
+    add("done-early", without[:final + 1] + [lines[at]] + without[final + 1:], "completion marker")
+    add("done-at-start", without[:1] + [lines[at]] + without[1:], "completion marker")
     return out
 
 
@@ -850,9 +1259,10 @@ def folder_identity(evidence, work):
 def replay_folder(work, expected, context, out, skip=(), evidence=None):
     """Judge one work folder and edited copies of its passing logs.
 
-    Returns the verdicts by (build, case), the inventory problems and the counts
-    of edits rejected and made. Every expected case gets a verdict, whether or
-    not its log is there. With evidence, a log is judged only if it and the
+    Returns the verdicts by (build, case), the inventory problems, the counts of
+    edits rejected and made, and the same two counts for collision_controls().
+    Every expected case gets a verdict, whether or not its log is there. With
+    evidence, a log is judged only if it and the
     records needed to read it are the recorded ones; the edited copies are
     judged without that check, so that each fails for its own reason.
     """
@@ -883,22 +1293,25 @@ def replay_folder(work, expected, context, out, skip=(), evidence=None):
             verdicts[label, name] = found
             verdict = f"FAIL: {context}: " + "; ".join(found) if found else "PASS"
             print(f"{name:<28} {label:<6} {detail}  {verdict}")
-    rejected = total = 0
+    counts = {"edit": [0, 0], "control": [0, 0]}  # rejected, made
     for (label, name), found in verdicts.items():
         if found:
             continue
         lines = (work / f"{label}-{name}" / "run.log").read_text(errors="replace").splitlines()
         (out / f"{label}-{name}").mkdir(parents=True, exist_ok=True)
-        for kind, edited, reason in edits(label, name, lines):
+        damaged = [("edit", *made) for made in edits(label, name, lines)]
+        if name in COLLISION_CASES:
+            damaged += [("control", *made) for made in collision_controls(label, name, lines)]
+        for group, kind, edited, reason in damaged:
             path = out / f"{label}-{name}" / f"{kind}.log"
             path.write_text("\n".join(edited) + "\n")
             seen_problems = evaluate(label, name, path, functions[label], refs)[0]
             good = edited != lines and any(reason in p for p in seen_problems)
-            total += 1
-            rejected += good
-            print(f"edit {name:<28} {label:<6} {kind:<20} "
+            counts[group][0] += good
+            counts[group][1] += 1
+            print(f"{group} {name:<28} {label:<6} {kind:<20} "
                   f"{'REJECTED' if good else 'NOT-REJECTED'}: {'; '.join(seen_problems)}")
-    return verdicts, problems, rejected, total
+    return (verdicts, problems, *counts["edit"], *counts["control"])
 
 
 def scratch(args, source):
@@ -948,7 +1361,8 @@ def replay(args, work):
         print("not verified as archived evidence: nothing was checked against a checksum list (--checksums)")
     out = scratch(args, work)
     print(f"edited logs are written to {out}")
-    verdicts, more, rejected, total = replay_folder(work, ordered(chosen), context, out, evidence=evidence)
+    verdicts, more, rejected, total, caught, made = replay_folder(work, ordered(chosen), context, out,
+                                                                  evidence=evidence)
     failed = 0
     for label in LABELS:
         found = [v for (l, _), v in verdicts.items() if l == label]
@@ -956,8 +1370,10 @@ def replay(args, work):
         print(f"total {context} {label}: {sum(not v for v in found)}/{len(found)} passed")
     print(f"unchanged logs: {len(verdicts) - failed}/{len(verdicts)} passed")
     print(f"edited logs: {rejected}/{total} rejected for the intended reason")
+    if made:
+        print(f"collision judge controls: {caught}/{made} rejected for the intended reason")
     untrusted = evidence and evidence.problems
-    return 1 if problems or more or untrusted or failed or not verdicts or rejected != total else 0
+    return 1 if problems or more or untrusted or failed or not verdicts or rejected != total or caught != made else 0
 
 
 def recorded_failures(folder):
@@ -1001,7 +1417,7 @@ def archive(args, root):
     out = scratch(args, root)
     print(f"edited logs are written to {out}")
     evidence = None if args.unverified else lr.Evidence(args.checksums or lr.CHECKSUMS)
-    every = sum(BATCHES.values(), [])
+    every = sum((BATCHES[batch] for batch in ARCHIVE_BATCHES), [])
     failed, summary = False, []
     if evidence:
         print(f"logs and records are checked against {evidence.path}")
@@ -1029,9 +1445,9 @@ def archive(args, root):
             if skip:
                 print(f"superseded {context}: {', '.join(skip)} ({len(skip) * len(LABELS)} results kept in the "
                       f"folder and not counted): {SUPERSEDED[run_name, folder_name]}")
-            verdicts, more, rejected, total = replay_folder(folder, ordered(names), context,
-                                                            out / f"{run_name}-{folder_name}", skip, evidence)
-            failed = failed or bool(problems or more)
+            verdicts, more, rejected, total, caught, made = replay_folder(
+                folder, ordered(names), context, out / f"{run_name}-{folder_name}", skip, evidence)
+            failed = failed or bool(problems or more) or caught != made  # no collision batch here: 0 of 0
             edits_made += total
             edits_rejected += rejected
             for (label, name), found in verdicts.items():
@@ -1044,10 +1460,10 @@ def archive(args, root):
                 if counted[label, name] != 1:
                     print(f"coverage FAIL: {game} case {name} build {label} is counted {counted[label, name]} times")
                     failed = True
-        for batch in BATCHES:
+        for batch in ARCHIVE_BATCHES:
             summary.append(f"{game:<9} {batch:<9} " + "  ".join(
                 f"{label} {passed[batch, label]}/{len(BATCHES[batch])}" for label in LABELS))
-        totals = {label: sum(passed[batch, label] for batch in BATCHES) for label in LABELS}
+        totals = {label: sum(passed[batch, label] for batch in ARCHIVE_BATCHES) for label in LABELS}
         summary.append(f"{game:<9} {'total':<9} " + "  ".join(
             f"{label} {totals[label]}/{len(every)}" for label in LABELS))
         summary.append(f"{game:<9} edited logs {edits_rejected}/{edits_made} rejected for the intended reason")

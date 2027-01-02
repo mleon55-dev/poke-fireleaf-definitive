@@ -1111,6 +1111,241 @@ The historical evidence below comes from EarthBrown's English FireRed 1.1 builds
 
   Changed: `tests/lightningrod/followup.py` and `replay_controls.py` (new), `lightning_rod_test.lua`, `run.py` and this entry. No game source, save, link or Pokémon data change.
 
+  **FireLeaf Definitive follow-up: a natural route to a stale foe slot (2027-01-01, reviewed).** No route from ordinary play was found, so natural reproduction stays unresolved. Base: `origin/main` at `fcc085acda676655a89fa361d1e100f46016a0eb`. Its `src`, `include`, `data`, `asm`, `Makefile`, `config.mk` and `ld_script.ld` match `e292a9818`, so the shared build above applies.
+
+  Source trace (inspection, not proof):
+
+  - `givenExpMons` is set only by `Cmd_getexp`, for the party index of an opposing battler, outside link, Trainer Tower, Battle Tower, Safari and e-Reader battles. Its bits are cleared only when a battle starts.
+  - `getexp` is reached from `BattleScript_GiveExp` (0 HP), a Pursuit hit on a switching Pokémon and three Spikes scripts. Each needs a faint, so a foe party member gets its bit only by fainting.
+  - The cleanup is therefore skipped only if a foe with the same party index faints again. Every battle HP change is copied to the party, healing at the end of a turn or from a held item needs HP above 0, and trainer items target only the Pokémon on the field. No way to revive a foe party member was found, so in singles the same index cannot faint twice. Every `switchineffects` operand in use names the battler that switched in.
+  - Two ways to put one party member on both foe slots were considered, both in a trainer double battle. Both rest on `OpponentHandleChoosePokemon`: when `GetMostSuitableMonToSwitchInto` returns no choice, its fallback excludes the members on the field but not the one the partner has already chosen.
+  - **Recorded route** (the `collision` cases). Both foes chose to switch under Perish Song. Battler 1 picked Shedinja and battler 3 picked Rhyhorn. Shedinja fainted to Spikes, and its replacement took the party member already selected by the other slot, which had not yet sent it out. The candidates' moves do no damage here, so the fallback made that choice.
+  - **Source hypothesis, not recorded by any case.** Both foes faint together and the first replacement faints to Spikes before the second has switched in, so the next choice takes the member the second is still waiting to send out.
+  - That needs at least four Pokémon in the foe's party. Every FireRed and LeafGreen double-battle trainer used by a map (26) has exactly two. The other seven `doubleBattle` entries are one-Ekans placeholders that no map or script refers to. The other double battles, link and Trainer Tower, never set the bits.
+
+  Fixture for the route (**not a natural reproduction**: the foe party is four Pokémon the game gives to no double trainer). The foes are a level 10 Rhyhorn (Lightning Rod, Charcoal), a level 5 Rattata, a level 10 Shedinja and a level 50 Snorlax. The player has two level 100 Exploud. The player uses Roar, Perish Song and Spikes from the battle menus; the foe's own code chooses when to switch and what to send in. The forced rolls above apply, and the fixture forces Roar's choice. Nothing writes `givenExpMons` or a battle slot after the battle starts.
+
+  | Case (each on both ROMs of a pair) | Holder's slot | What it shows |
+  | --- | --- | --- |
+  | `collision-left` | 1 | both foe slots hold party index 0; the copy in slot 3 faints and sets the bit, then the copy in slot 1 faints |
+  | `collision-right` | 3 | the same, mirrored: the copy in slot 1 faints first |
+  | `collision-cleared-right` | 3 | control: no Spikes, so no duplicate and the slot is cleared |
+  | `collision-live-right` | 3 | control: the copy in slot 3 stays on the field |
+
+  Live results (mGBA 0.11.0, the shared `e292a9818` ROMs and ELFs above): 44 of 44 verdicts passed on the first run, 11 on each ROM (5 natural cases from `existing`, 2 `injected-rod-*` and the 4 `collision` cases). "Passed" on retail means the retail behavior appeared. FireRed and LeafGreen gave the same values. The player's probe is a Thunderbolt at the other foe.
+
+  | Case | Retail 1.1 | Definitive |
+  | --- | --- | --- |
+  | `collision-right`, `-left` | the vacant slot keeps Lightning Rod and Charcoal and takes the Thunderbolt; the other foe loses 0 HP | `HandleFaintedMonActions` clears both; the other foe loses 116 HP |
+  | `collision-cleared-right` | `Cmd_getexp` clears the slot; the other foe loses 116 HP | same |
+  | `collision-live-right` | the living copy draws the Thunderbolt | same |
+
+  In the collision cases that keep both copies, the copy left over fights on with battle HP while its party HP is 0. That is a side effect of sending one member out twice, which retail trainer data cannot reach. It was not changed. The natural cases kept their earlier results. The `injected-rod-*` cases, the only ones that write `givenExpMons`, again showed the leftover on retail and none on Definitive; they remain separate from the collision cases.
+
+  The new live folders were also replayed offline: 44 of 44 logs pass again and 144 of 144 edited logs are rejected. Evidence is in `build/earthbrown-regression-queue/archive/r6/` in the `poke-earthbrown-master` folder: the plan in `plans/`, the run in `run-001/` with its checksums in `run-001.sha256`, and the replays in `offline/`. Commands, from the repository root:
+
+  ```powershell
+  rtk proxy python tests/lightningrod/followup.py --stock <roms>/pokefirered_rev1 --fixed <roms>/pokefireleafdefinitive_firered --batch collision --timeout 300 --workdir <new folder>
+  ```
+
+  ```powershell
+  rtk proxy python tests/lightningrod/followup.py --replay --workdir <that folder> --batch collision --out <new folder>
+  ```
+
+  Offline replay (2027-01-01, no emulator) with the changed `followup.py`: all 376 archived results match with identity verification, and 488 of 488 edited logs per game (976) are rejected. All 4,741 files in `fl3` still match `fl3-archive.sha256`, which is unchanged. `--archive` leaves the `collision` batch out. `replay_controls.py`, run again with these changes, had 191 of 191 controls behave as required.
+
+  **Collision judge tightened (2027-01-01, test only, offline, reviewed).** The judge above accepted the switch picks, Exp. marks, faint checks or Thunderbolt moved after the final battle menu, a foe party HP record missing or written twice, a final HP increase counted as damage, and `continued|0`. For the `collision` cases it now requires:
+
+  - **Order.** The switch picks, Exp. marks, faint checks, Thunderbolt and Lightning Rod message must be exactly those of the R6 logs, in that sequence and under the same turn. With Spikes: both voluntary picks at the start of turn 5; Shedinja's mark and battler 1's replacement in turn 5; the other slot's two faints in turns 6 and 7; the faint check of the slot under test in turn 8; Thunderbolt in turn 9. `collision-cleared-right` has no Spikes mark or replacement in turn 5, faints Shedinja in turn 6 and also marks the slot under test in turn 8. `collision-live-right` has no turn 8 faint and fires Thunderbolt in turn 8. The picks, marks and faint checks are the same in both games and builds.
+  - **HP.** One `foes` record per menu, with no negative value and nothing in members 5 and 6. Menu and slot records agree for all four battlers, and each agrees with its party record. The one exception is the fixture's shared party index 0: at menu 6 the party record matches slot 3, the copy sent out last, and after the other copy faints it is 0 while the copy in the slot under test keeps its menu 6 HP. The other foe must be the same party member before and after the probe, lose HP when the Thunderbolt reaches it and lose exactly 0 when Lightning Rod redirects it.
+  - **Completion.** One `continued|1`, on the line right before `done|1`.
+
+  Results with the tightened judge:
+
+  | Check | Result |
+  | --- | --- |
+  | R6 verdicts, six folders of `r6/run-001`, recorded plan selections | 44/44 |
+  | R6 edited logs that existed before | 144/144 rejected |
+  | New controls on the 16 collision logs (both games, both builds, slots 1 and 3) | 380/380 rejected for the intended reason |
+  | FL3 verdicts, `--archive` with identity verification | 376/376 |
+  | FL3 edited logs | 976/976 rejected |
+  | `replay_controls.py` | 191/191 behaved as required |
+
+  Each of the 16 unchanged logs passes both the old and the new judge. The new controls on both:
+
+  | New controls | Made | Old judge accepted | New judge, intended reason |
+  | --- | --- | --- | --- |
+  | Order: picks, marks, faint checks or Thunderbolt moved after the final menu; redirect message moved; records swapped, dropped or added | 120 | 120 | 120 |
+  | HP: record missing, duplicated or short; menu, slot or party value off; final increase; damage inverted; target changed; shared index and leftover copy | 180 | 120 | 180 |
+  | Completion: `continued\|0`, missing, duplicated, before the final menu's records, after `started\|1` | 80 | 48 | 80 |
+
+  The old judge already rejected the short record, the inverted damage and a missing or duplicate marker, and some `hp-menu`, `hp-increase` and `hp-target` copies.
+
+  Commands, from the repository root, with `$q` set to the `build/earthbrown-regression-queue/archive` folder of `poke-earthbrown-master`. Run the first once for each of `firered-collision`, `firered-existing`, `firered-injected` and the three `leafgreen` folders:
+
+  ```powershell
+  rtk proxy python -B tests/lightningrod/followup.py --replay --workdir $q/r6/run-001/<folder> --out build/collision-judge/r6/<folder>
+  ```
+
+  ```powershell
+  rtk proxy python -B build/collision-judge/compare_judges.py $q/r6/run-001 build/collision-judge/r6
+  ```
+
+  ```powershell
+  rtk proxy python -B tests/lightningrod/followup.py --archive $q/fl3 --out build/collision-judge/fl3-replay
+  ```
+
+  ```powershell
+  rtk proxy python -B tests/lightningrod/replay_controls.py --archive $q/fl3 --out build/collision-judge/fl3-controls
+  ```
+
+  Checksums, in Git Bash. All 414 files listed in `r6/run-001.sha256` match (the run's private mGBA copies are not listed), and all 4,741 files in `fl3` match `fl3-archive.sha256`. The list has CRLF line ends, which `tr` removes:
+
+  ```bash
+  cd <archive>/r6 && sha256sum -c --quiet run-001.sha256
+  ```
+
+  ```bash
+  cd <archive>/fl3 && tr -d '\r' < <checkout>/tests/lightningrod/fl3-archive.sha256 | sha256sum -c --quiet -
+  ```
+
+  `compare_judges.py`, the copy of the old `followup.py` and `run.py` it needs (`old/`), the edited copies and the replay output are in `build/collision-judge/`, which Git ignores. No ROM was built, no stub assembled and no mGBA started.
+
+  Changed: `tests/lightningrod/followup.py`, `lightning_rod_test.lua`, `run.py` and this entry. No game source, save, link or Pokémon data change. Pending: physical hardware, the Game Link Cable, the Wireless Adapter, actual linked battles and Pal Park.
+
+  **Collision judge: snapshot block, party indexes and HP (2027-01-01, offline, reviewed).** The judge above still passed three kinds of damaged collision log. It now refuses each, for all four collision cases on both builds:
+
+  - A menu snapshot (`menu`, `slots|menu`, `items`, `pp`, three `party` records, `index`, `ids`, `flags`, `foes`) must be one unbroken block. `turnMenu` writes it without letting the game run, so nothing can belong among those lines. A Thunderbolt moved there kept its menu count and event order. The records must also be in the order listed (see the exact order section below). Diagnostic: `menu snapshot 9 is broken: line 529, wanted the 'slots|menu' record, found 'act|2|85|1'`.
+  - No `index` record may hold a negative party index. This is checked before anything is looked up by one; Python resolved a negative foe index to an entry counted from the end of the foe record. Diagnostic: `negative party index at menu 3: [0, -3, 1, 1]`.
+  - No menu, battler, player party or foe party HP may be negative, even when the records agree. Diagnostic: `negative HP at menu 10: menu record [-1, 193, 335, 0], battler record [-1, 193, 335, 0], player party record [-1, 335, 0]`.
+
+  Zero HP, the valid party index rules and the shared index exception are unchanged. The three checks apply to collision cases only; the judges of the other batches are as before. A log refused by one of them is reported for that reason alone.
+
+  `tests/lightningrod/collision_replay_controls.py` (new) edits copies of the 16 collision logs (both games, both builds, slots 1 and 3) and judges each with the judge before and after. It gave the same counts with the two new functions turned off and with a saved copy of the previous `followup.py`. All 16 unchanged logs pass both.
+
+  | New controls | Made | Old judge accepted | New judge, intended reason |
+  | --- | --- | --- | --- |
+  | Required: Thunderbolt moved inside its preceding snapshot | 16 | 16 | 16 |
+  | Required: foe party index replaced by the negative one for the same entry (menu 3) | 16 | 16 | 16 |
+  | Required: one player Pokémon's HP `-1` in its menu, battler and party records (final menu) | 16 | 16 | 16 |
+  | Block: a pick, mark or faint check moved inside a snapshot; Thunderbolt moved to just before `foes` | 60 | 60 | 60 |
+  | Foe HP `-1` in agreeing menu, battler and foe records; player party index negative | 32 | 0 | 32 |
+
+  The block row has 12 marks, not 16: in `collision-cleared-right` no mark is the first event after a menu, so it cannot be moved without changing the event order. The old judge already rejected the last row, as HP or foe record disagreements.
+
+  | Replay with the new checks | Result |
+  | --- | --- |
+  | R6 verdicts, six folders of `r6/run-001`, recorded plan selections | 44/44 |
+  | FL3 verdicts, `--archive` with identity verification | 376/376 |
+  | Total verdicts | 420/420 |
+  | R6 edited logs that existed before | 144/144 rejected |
+  | Earlier collision controls | 380/380 rejected for the intended reason; `compare_judges.py` gave the same table as above |
+  | FL3 edited logs | 976/976 rejected |
+  | `replay_controls.py` | 191/191 behaved as required |
+
+  Commands, from the repository root, with `$q` as above. `--out` must be a new or empty folder:
+
+  ```powershell
+  rtk proxy python -B tests/lightningrod/collision_replay_controls.py --run $q/r6/run-001 --out build/collision-judge/snapshot-controls
+  ```
+
+  ```powershell
+  rtk proxy python -B tests/lightningrod/collision_replay_controls.py --run $q/r6/run-001 --out build/collision-judge/snapshot-controls-saved-judge --old-judge build/collision-judge/before-snapshot/followup.py
+  ```
+
+  ```powershell
+  rtk proxy python -B tests/lightningrod/followup.py --replay --workdir $q/r6/run-001/<folder> --out build/collision-judge/r6-snapshot/<folder>
+  ```
+
+  ```powershell
+  rtk proxy python -B build/collision-judge/compare_judges.py $q/r6/run-001 build/collision-judge/r6-snapshot
+  ```
+
+  ```powershell
+  rtk proxy python -B tests/lightningrod/followup.py --archive $q/fl3 --out build/collision-judge/fl3-replay-snapshot
+  ```
+
+  ```powershell
+  rtk proxy python -B tests/lightningrod/replay_controls.py --archive $q/fl3 --out build/collision-judge/fl3-controls-snapshot
+  ```
+
+  The `sha256sum` commands above matched before and after: 414 files in `r6/run-001` and 4,741 in `fl3`. The previous judge (`before-snapshot/`), edited copies and output are in the ignored `build/collision-judge/`. No ROM was built, no stub assembled and no mGBA started.
+
+  Remaining limits: these are checks of saved logs, not new gameplay evidence. The block check covers menu snapshots only. Between snapshots, order is checked only for picks, marks, faint checks, the Thunderbolt and the redirect message, not for `write`, `lookup` or `asked` records. Natural reproduction stays unresolved. Physical hardware, the Game Link Cable, the Wireless Adapter, actual linked battles and Pal Park are still pending.
+
+  Changed: `tests/lightningrod/followup.py`, `collision_replay_controls.py` (new) and this entry. No game source, save, link or Pokémon data change.
+
+  **Collision judge: exact snapshot record order (2027-01-01, offline, reviewed).** The block check above refused an unrelated event inside a snapshot but accepted two snapshot records that had changed places; swapping `items` and `pp` passed on all 16 collision logs. `snapshot_order()` in `tests/lightningrod/followup.py` now requires the sequence `turnMenu` writes:
+
+  `menu`, `slots|menu`, `items`, `pp`, `party|0`, `party|1`, `party|2`, `index`, `ids`, `flags`, `foes`
+
+  The first record out of order is reported with the snapshot number, line, wanted record and found record (cut to 40 characters): `menu snapshot 3 is broken: line 169, wanted the 'items' record, found 'pp|...'`. An inserted event is still refused by the same check. It applies to collision cases only. The index, HP and completion checks are unchanged.
+
+  `collision_replay_controls.py` gained a `swap` group, counted apart from its other groups. Each edit changes the places of two records of the third menu snapshot and leaves every other line alone, in all 16 logs (both games, stock and fixed, slots 1 and 3). The new judge must give the whole diagnostic, including line and both records. All 16 unchanged logs pass.
+
+  | Swapped records | Made | Previous judge accepted | New judge, exact diagnostic |
+  | --- | --- | --- | --- |
+  | `items` and `pp` (adjacent) | 16 | 16 | 16 |
+  | `party\|0` and `party\|1` (adjacent) | 16 | 16 | 16 |
+  | `party\|1` and `party\|2` (adjacent) | 16 | 16 | 16 |
+  | `party\|0` and `party\|2` | 16 | 16 | 16 |
+  | `slots\|menu` and `flags` | 16 | 16 | 16 |
+  | `index` and `foes` | 16 | 16 | 16 |
+  | Total | 96 | 96 | 96 |
+
+  "Previous judge" is the saved `followup.py` from just before this change (`before-order/`), run by `prior_on_swaps.py`. The controls script's own old judge, with the snapshot and HP checks off or from `before-snapshot/`, accepted all 96 too.
+
+  | Replay with the exact order | Result |
+  | --- | --- |
+  | R6 verdicts, six folders of `r6/run-001` | 44/44 |
+  | FL3 verdicts, `--archive` with checksum verification | 376/376 |
+  | Total verdicts | 420/420 |
+  | Earlier groups of `collision_replay_controls.py` (required, event, other) | 48/48, 60/60, 32/32 |
+  | R6 edited logs | 144/144 rejected |
+  | Earlier collision controls, and `compare_judges.py` | 380/380 rejected for the intended reason |
+  | FL3 edited logs | 976/976 rejected |
+  | `replay_controls.py` | 191/191 behaved as required |
+
+  The output of the six R6 replays, the FL3 replay, `replay_controls.py` and `compare_judges.py` matches the previous run line for line, apart from the output folder names.
+
+  Commands, from the repository root, with `$q` as above. `--out` must be a new or empty folder:
+
+  ```powershell
+  rtk proxy python -B tests/lightningrod/collision_replay_controls.py --run $q/r6/run-001 --out build/collision-judge/snapshot-controls-order
+  ```
+
+  ```powershell
+  rtk proxy python -B tests/lightningrod/collision_replay_controls.py --run $q/r6/run-001 --out build/collision-judge/snapshot-controls-order-saved-judge --old-judge build/collision-judge/before-snapshot/followup.py
+  ```
+
+  ```powershell
+  rtk proxy python -B build/collision-judge/prior_on_swaps.py $q/r6/run-001
+  ```
+
+  Run this once for each of `firered-collision`, `firered-existing`, `firered-injected` and the three `leafgreen` folders:
+
+  ```powershell
+  rtk proxy python -B tests/lightningrod/followup.py --replay --workdir $q/r6/run-001/<folder> --out build/collision-judge/r6-order/<folder>
+  ```
+
+  ```powershell
+  rtk proxy python -B build/collision-judge/compare_judges.py $q/r6/run-001 build/collision-judge/r6-order
+  ```
+
+  ```powershell
+  rtk proxy python -B tests/lightningrod/followup.py --archive $q/fl3 --out build/collision-judge/fl3-replay-order
+  ```
+
+  ```powershell
+  rtk proxy python -B tests/lightningrod/replay_controls.py --archive $q/fl3 --out build/collision-judge/fl3-controls-order
+  ```
+
+  SHA-256 hashes of all 41,755 files under `r6/` and `fl3/`, taken before and after, are identical, and the `sha256sum` commands above still match (414 files listed for `r6/run-001`, 4,741 for `fl3`). No ROM was built, no stub assembled and no mGBA started.
+
+  Scope: the check reads the order of records within a collision log's menu snapshots. It does not judge their values, and order between snapshots is checked only as before. These are checks of saved logs, not new gameplay evidence. Natural reproduction stays unresolved. Physical hardware, Game Link Cable and Wireless Adapter link testing, actual linked battles and Pal Park are still pending.
+
+  Changed: `tests/lightningrod/followup.py`, `collision_replay_controls.py` and this entry. No game source, save, link or Pokémon data change.
+
 - [x] **Stale Special Defense in doubles** — Refresh the right-hand battler's Special Defense after leveling up. **Reviewed 2026-12-27.**
 
   Cause: after a level up, `Cmd_getexp` (`src/battle_script_commands.c`) copies the new party stats into the battle structure with one block per player position. Battler 0 (player's left) copies every stat. Battler 2 (player's right) copies Speed a second time where Special Defense belongs, so its Special Defense stays at the old value while the battle reads it. The party record is correct. The battler and party indices are correct too: each block tests `gBattlerPartyIndexes[n] == expGetterMonId`, so it follows whichever party slot holds that position. Only Special Defense is affected; level, HP, max HP, Attack, Defense, Speed and Sp. Atk matched the party record.

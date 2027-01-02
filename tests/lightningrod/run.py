@@ -217,6 +217,7 @@ RECORDS = {
     "getexp": "dddd", "nowatch": "s", "gate": "sdd", "lookup": "ddx", "absorb": "dd", "act": "ddd",
     "cancel": "ddd", "before": "dddd", "after": "dddd", "chosen": "ddd", "faint": "d", "menu": "dddd",
     "asked": "d", "revived": "d", "same-turn": "d", "inject": "dd", "switched": "d", "switchmsg": "s",
+    "foes": "d" * 6, "pick": "d" * 6, "expmark": "ddd", "faintcheck": "ddd",
 }
 FIELD = {"d": r"-?[0-9]+", "x": r"[0-9a-f]{8}", "v": r"-|-?[0-9]+", "s": r".*"}
 # Written at most once in a run. Every other record may repeat.
@@ -264,12 +265,15 @@ def marker_problems(lines):
     return problems
 
 
-def validate(log, follow=False, required=()):
-    """Why a saved log cannot be judged. An empty list means that it can."""
+def validate(log, follow=False, required=(), menu_records=()):
+    """Why a saved log cannot be judged. An empty list means that it can.
+
+    menu_records names records one case writes once per menu besides the usual.
+    """
     if not log.is_file():
         return ["missing log"]
     problems, found, menus = [], {}, []
-    per_menu = FOLLOW_PER_MENU if follow else PER_MENU
+    per_menu = (FOLLOW_PER_MENU if follow else PER_MENU) + tuple(menu_records)
     lines = log.read_text(errors="replace").splitlines()
     for number, line in enumerate(lines, 1):
         kind, *fields = line.split("|")

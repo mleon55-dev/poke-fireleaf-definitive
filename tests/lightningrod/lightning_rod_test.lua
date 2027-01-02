@@ -48,6 +48,24 @@
 --   pp|battler 0's four|1's|2's|3's             PP at each menu
 --   faint|link flag                             a link case's flag as a faint is handled
 --
+-- Foe slot collision ("collision-*"): the only route source inspection found on
+-- which the game itself marks a foe party index and later faints it again. The
+-- fixture's double battle trainer has four Pokemon, which no retail double
+-- battle trainer has, so these cases are not a natural reproduction. After the
+-- fixture is built nothing writes battle state; the moves come from the menus
+-- and the foes' own AI. Foe party index 0 Rhyhorn, 1 Rattata, 2 Shedinja,
+-- 3 Snorlax.
+--   turn 1  Roar brings Snorlax (the Roar roll is forced) into battler 1.
+--   turn 2  Perish Song. The players' Exploud have Soundproof.
+--   turn 3  Spikes on the foe side ("collision-cleared-*": Splash instead).
+--   turn 5  Both foes switch. Battler 1 picks Shedinja and battler 3 picks
+--           Rhyhorn. Shedinja faints to Spikes, and battler 1's replacement
+--           takes the Rhyhorn that battler 3 is still waiting to send out.
+--   turns 6 and 7  the other battler is knocked out twice, which empties the bench.
+--   turn 8  the battler under test is knocked out with no replacement.
+--   turn 9  Thunderbolt at the living foe.
+-- "collision-live-*" keeps the second Rhyhorn alive and probes on turn 8.
+--
 -- followup.py sets CFG.follow and adds scenarios (right slot mirrors, Magnet
 -- Pull, Arena Trap, Cloud Nine, Minus, revival, foe faint paths, injected foe
 -- slot checks). With CFG.follow each menu also records:
@@ -64,6 +82,13 @@
 --   asked|battler                               the move menu was opened for it
 --   revived|battler                             Revive was used from the Bag
 --   switchmsg|text  or  switched|battler        result of a switch attempt
+-- Collision cases also record, at each menu and as they happen:
+--   foes|hp (x6)                                foe party HP by party index
+--   pick|battler|chosen|i1|i3|pending1|pending3 a foe AI's switch choice, with the
+--                                               party index of battlers 1 and 3
+--                                               and their pending switches
+--   expmark|battler|party index|givenExpMons    Cmd_getexp, on each change
+--   faintcheck|battler|party index|givenExpMons a fainted, not yet absent slot
 
 local MAILBOX, STUB, PARTY = 0x0203FC00, 0x0203FD00, 0x0203FE00 -- unused top of EWRAM
 local A, B, START, RIGHT, LEFT, UP, DOWN = 1, 2, 8, 16, 32, 64, 128
@@ -87,6 +112,9 @@ local SELF_DESTRUCT, SPIKES, SANDSTORM = 120, 191, 201
 local ITEM_REVIVE, MON_DATA_ABILITY_NUM, GIVEN_EXP = 24, 46, 0xDF
 local ABILITY_CLOUD_NINE, ABILITY_MAGNET_PULL, ABILITY_MINUS, ABILITY_ARENA_TRAP = 13, 42, 58, 71
 local MOVE_TARGET = 0x0C -- moveTarget in BattleStruct
+local EXPLOUD = 372
+local ROAR, FLAMETHROWER, NIGHT_SHADE, LEECH_LIFE, PERISH_SONG = 46, 53, 101, 141, 195
+local MON_TO_SWITCH = 0x5C -- monToSwitchIntoId in BattleStruct
 
 local SETUP_SEED, BATTLE_SEED = 0x5EED0001, 0x1234ABCD
 
@@ -227,6 +255,12 @@ SCENARIOS["injected-shadowtag-left"] = foe(1, {path = "switchprobe", item = ITEM
 SCENARIOS["injected-magnetpull-left"] = foe(1, {path = "switchprobe", item = ITEM_CHARCOAL, inject = true,
                                                 holder = MAGNEMITE, partnerSpecies = SKARMORY})
 
+-- "slot" is the foe battler under test.
+SCENARIOS["collision-left"] = {collision = true, slot = 1, spikes = true}
+SCENARIOS["collision-right"] = {collision = true, slot = 3, spikes = true}
+SCENARIOS["collision-cleared-right"] = {collision = true, slot = 3}
+SCENARIOS["collision-live-right"] = {collision = true, slot = 3, spikes = true, live = true}
+
 local scenario = assert(SCENARIOS[CFG.scenario], "unknown scenario")
 
 local out = assert(io.open(CFG.log, "w"))
@@ -277,6 +311,7 @@ local function message(address)
 end
 
 local battleStarted, armed, phase, lastMessage = false, false, 0, ""
+local probing = false
 local function watchMessages()
     if not battleStarted or not isCb2("BattleMainCB2") then return end
     local text = message()
@@ -352,9 +387,40 @@ local function logFollow()
     log("index", table.unpack(index))
     log("ids", table.unpack(ids))
     log("flags", emu:read8(S.gAbsentBattlerFlags), givenExp())
+    if scenario.collision then
+        local hps = {}
+        for i = 0, 5 do hps[#hps + 1] = emu:read16(S.gEnemyParty + 100 * i + 86) end
+        log("foes", table.unpack(hps))
+    end
 end
 
-local lastGetexp, lookups = "", {}
+local function partyIndex(battler) return emu:read16(S.gBattlerPartyIndexes + 2 * battler) end
+
+local function setCollisionBreakpoints()
+    emu:setBreakpoint(function()
+        local battler = emu:read8(S.gActiveBattler)
+        if not battleStarted or battler % 2 == 0 then return end
+        local pending = emu:read32(S.gBattleStruct) + MON_TO_SWITCH
+        log("pick", battler, emu:readRegister("r1"), partyIndex(1), partyIndex(3),
+            emu:read8(pending + 1), emu:read8(pending + 3))
+    end, S.BtlController_EmitChosenMonReturnValue)
+
+    local checked = {}
+    emu:setBreakpoint(function()
+        if not battleStarted or not isCb2("BattleMainCB2") then return end
+        for battler = 0, 3 do
+            if hp(battler) == 0 and absent(battler) == 0 and emu:read16(mon(battler, 0)) ~= 0 then
+                local record = table.concat({battler, partyIndex(battler), givenExp()}, "|")
+                if record ~= checked[battler] then
+                    checked[battler] = record
+                    log("faintcheck", record)
+                end
+            end
+        end
+    end, S.HandleFaintedMonActions)
+end
+
+local lastGetexp, lastMark, lookups = "", "", {}
 local function setFollowBreakpoints()
     emu:setBreakpoint(function()
         if not battleStarted then return end
@@ -364,6 +430,13 @@ local function setFollowBreakpoints()
         if record ~= lastGetexp then
             lastGetexp = record
             log("getexp", record)
+        end
+        if scenario.collision then
+            local mark = table.concat({battler, partyIndex(battler), givenExp()}, "|")
+            if mark ~= lastMark then
+                lastMark = mark
+                log("expmark", mark)
+            end
         end
     end, S.Cmd_getexp)
 
@@ -407,6 +480,8 @@ local function roll(caller)
     if within(caller, sites.ShouldSwitchIfNaturalCure) then return 1 end
     -- Follow-up only: the AI's roll to switch to a Pokemon that absorbs the move.
     if sites.FindMonThatAbsorbsOpponentsMove and within(caller, sites.FindMonThatAbsorbsOpponentsMove) then return 1 end
+    -- Collision cases only: Roar drags in foe party index 3.
+    if scenario.collision and within(caller, sites.Cmd_forcerandomswitch) then return 3 end
 end
 
 local function setBreakpoints()
@@ -548,7 +623,11 @@ end
 -- {species, level, move in all four slots, item} for battlers 1 and 3.
 local function foeParty()
     local party = {}
-    if scenario.path then
+    if scenario.collision then
+        -- Fixed damage and immunity make the AI rate Night Shade users at zero.
+        return {{RHYHORN, 10, NIGHT_SHADE, ITEM_CHARCOAL}, {RATTATA, 5, NIGHT_SHADE},
+                {SHEDINJA, 10, LEECH_LIFE}, {SNORLAX, 50, NIGHT_SHADE}}
+    elseif scenario.path then
         local at = scenario.slot == 1 and 1 or 2
         local path = scenario.path
         local move = path == "selfdestruct" and SELF_DESTRUCT or SPLASH
@@ -603,6 +682,10 @@ end
 
 -- {species, level, moves} for battlers 0 and 2.
 local function playerParty()
+    if scenario.collision then
+        return {{EXPLOUD, 100, {ROAR, PERISH_SONG, SPIKES, SPLASH}},
+                {EXPLOUD, 100, {WATER_GUN, FLAMETHROWER, THUNDERBOLT, SPLASH}}}
+    end
     local starmie = {STARMIE, 50, {WATER_GUN, SPLASH, 0, 0}}
     local path = scenario.path
     if path == "afterplayer" then
@@ -699,8 +782,8 @@ local function chooseMove(battler, slot, target)
     waitFor("move menu", 300, function() return controller(battler, "HandleInputChooseMove") end)
     if CFG.follow then log("asked", battler) end
     press(LEFT) press(UP)
-    if slot == 1 then press(RIGHT) end
-    if slot == 2 then press(DOWN) end
+    if slot == 1 or slot == 3 then press(RIGHT) end
+    if slot == 2 or slot == 3 then press(DOWN) end
     press(A, 10)
     if not target then return end
     waitFor("target menu", 300, function() return controller(battler, "HandleInputChooseTarget") end)
@@ -922,13 +1005,54 @@ local function playFoePath()
     log("continued", 1)
 end
 
+local function playCollision()
+    local slot, other = scenario.slot, 4 - scenario.slot
+    local function both(first, second)
+        turn({[0] = first, [2] = second or {slot = 3}})
+    end
+    local function knockOut(target)
+        -- Only a super effective move reaches Shedinja; Water Gun is for the rest.
+        turnMenu()
+        local move = emu:read16(mon(target, 0)) == SHEDINJA and 1 or 0
+        both({slot = 3}, {slot = move, target = target})
+    end
+    turnMenu()
+    both({slot = 0, target = 1})
+    turnMenu()
+    both({slot = 1})
+    turnMenu()
+    both({slot = scenario.spikes and 2 or 3})
+    turnMenu()
+    both({slot = 3})
+    turnMenu()
+    both({slot = 3})
+    turnMenu()
+    shot("after-switches")
+    both({slot = 3}, {slot = emu:read16(mon(slot == 3 and 1 or 3, 0)) == SHEDINJA and 1 or 0, target = other})
+    knockOut(other)
+    if not scenario.live then
+        knockOut(slot)
+        turnMenu()
+        shot("after-faint")
+    else
+        turnMenu()
+    end
+    probing = true
+    both({slot = 3}, {slot = 2, target = other})
+    turnMenu()
+    shot("after-probe")
+    log("continued", 1)
+end
+
 local main = coroutine.create(function()
     wait(1)
     for i, byte in ipairs(CFG.stub) do emu:write8(STUB + i - 1, byte) end
     newGame()
     setBreakpoints()
     if CFG.follow then setFollowBreakpoints() end
+    if scenario.collision then setCollisionBreakpoints() end
     startBattle()
+    if scenario.collision then return playCollision() end
     if scenario.leftover then return playLeftover() end
     if scenario.revive then return playRevive() end
     if scenario.path then return playFoePath() end
@@ -944,7 +1068,7 @@ end)
 -- A picture of the Lightning Rod message, once it has had time to print.
 local countdown
 local function watchScreen()
-    if countdown == nil and phase == 1 and lastMessage:find("took the attack") then countdown = 90 end
+    if countdown == nil and (phase == 1 or probing) and lastMessage:find("took the attack") then countdown = 90 end
     if countdown and countdown >= 0 then
         if countdown == 0 then shot("took-the-attack") end
         countdown = countdown - 1
