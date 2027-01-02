@@ -40,12 +40,13 @@ The following fixes are inherited from the reviewed EarthBrown work and enabled 
 | Roaming Roar | Prevents a roamer from disappearing permanently when Roar ends the encounter. |
 | Roaming IV truncation | Restores all six saved IVs when a roamer appears. |
 | Roamer status width | Prevents adjacent contest data from leaking into the roamer's status. |
-| Delayed Ability status cure | Applies status-curing Abilities when a Pokémon enters battle, including lead and faint replacements. |
+| Delayed Ability status cure | Applies status-curing Abilities when a Pokémon enters battle, including lead and faint replacements. Skips unnecessary cure checks to preserve retail first-menu timing and RNG when no cure is needed. |
 | Multi-strike contact status | Prevents a contact Ability's status from leaking onto the defender after a multi-hit move. |
 | Disobedience side effects and damage | Clears the abandoned move's effects, power, type and damage modifiers when a disobedient Pokémon uses a random move. |
 | Lingering Lightning Rod and vacant battler slots | Clears stale Abilities and held items after a faint, preventing Lightning Rod, Pressure, Plus, weather suppression and trapping effects from affecting the field. |
 | Stale Special Defense in doubles | Refreshes the right-hand battler's Special Defense after leveling up. |
 | Foresight AI | Scores Foresight using the target's typing and evasion. |
+| Intimidate AI | Records Intimidate for its actual holder so the AI can still account for the player's Ability after a foe switches in. |
 | Facade AI | Scores Facade using the attacker's status. |
 | Weather AI | Clears stale weather results and respects weather suppression when scoring the affected moves. |
 | Move-history AI | Tracks observed moves for the correct Pokémon, corrects weather and sleep-move scoring, and guards move effect, power and type lookups against unavailable moves. |
