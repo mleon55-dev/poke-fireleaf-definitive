@@ -2964,9 +2964,58 @@ The historical evidence below comes from EarthBrown's English FireRed 1.1 builds
 
   Still open:
 
-  - [ ] Trainer Tower, where this was first logged, has not been verified on the fixed ROM. e-Reader and Battle Tower battles were not rerun either. The shared record point covers them; only ordinary trainer battles with AI flags 7 were tested.
+  - [x] Trainer Tower, where this was first logged, was verified in both games on the fixed ROM (see below). e-Reader and Battle Tower battles were not rerun; only ordinary and Trainer Tower battles were tested.
   - [ ] Other `get_ability` rules (Soundproof, status and stat-drop immunities) have no case of their own.
   - [ ] Hardware, cable, wireless, linked battles and Pal Park.
+
+  **Trainer Tower (2027-01-01, reviewed).** The fix from `92d28a68e` holds in Single and Double challenge battles in FireRed and LeafGreen. No gameplay code changed. `tests/intimidateai/tower.py` enters through the lobby, wins floors 1–4 and reads the AI on 5F, where the Intimidate Pokémon is the Tower's own. AI flags were 7 in every decision. Battle type flags were `0x80008` (Single) and `0x80009` (Double), without the link-master bit.
+
+  | Battle | How Intimidate activates | AI Pokémon and moves | Player's targets |
+  | --- | --- | --- | --- |
+  | Single challenge 5F, Camper Joey | Tauros comes in after Nidoking faints (faint-handling step) | Tauros: Earthquake, Body Slam, Rock Tomb, Pursuit | Vaporeon (Water Absorb) |
+  | Double challenge 5F, Jos & Anne | Arcanine leads (before the first turn) | Blissey: Light Screen, Attract, Return, Psychic; Arcanine: Heat Wave, ExtremeSpeed, Roar, Dig | Vaporeon (Water Absorb), Jolteon (Volt Absorb) |
+
+  Intimidate activated in every row (message and Attack stage). Retail and pre-fix read `ABILITY_INTIMIDATE` for the target; the fixed build read the target's real Ability. Scores are the move under test, then Dream Eater.
+
+  | Row | Retail and pre-fix: read, scores, move | Fixed (expected and observed) |
+  | --- | --- | --- |
+  | Single, Surf into Water Absorb (forced and unforced rolls) | Intimidate; 100, 92; Surf | Water Absorb; 88, 92; Dream Eater |
+  | Double, both AI Pokémon at the left target, Surf | Intimidate; 100, 92; Surf | Water Absorb; 88, 92; Dream Eater |
+  | Double, both AI Pokémon at the right target, Thunderbolt | Intimidate; 100, 92; Thunderbolt | Volt Absorb; 88, 92; Dream Eater |
+  | Single, Tauros's own moves into a written Levitate Weezing | Intimidate; Earthquake 99; Body Slam | Levitate; Earthquake 89; Body Slam |
+  | Single and Double, Tower's own moves, nothing written | Intimidate | real Ability; chosen moves unchanged |
+
+  On mGBA 0.11.0 all 60 verdicts per game met expectations across retail 1.1, pre-fix Definitive and fixed Definitive. The pre-fix build failed the fixed expectations on all seven 5F rows per game, with retail's values. An offline `--replay` of the saved logs gave the same verdict lines.
+
+  **Fixtures and limits.**
+  - A new game with no save file; the party (level 50) and the warp to the lobby come from debugger calls. The lobby, menus, stairs and floor triggers use button input.
+  - To win floors 1–4, the foe's HP is set to 1 and the player's Speed to 999 before each choice, and `HealPlayerParty` is called before each floor. The Single 5F knockout of Nidoking uses the HP and Speed writes; the Speed is restored before Tauros decides.
+  - The Surf and Thunderbolt rows replace the Tower Pokémon's moves with that move and Dream Eater as the AI starts to decide. The Tower's own moves never changed the chosen move in these two battles: only the written moves show a different choice. With their own moves, the Levitate row shows only the Earthquake score change.
+  - Except in the unforced row, the doubles target, Ability guess, random scoring branches and tie-break are forced.
+  - In the Double rows with nothing written, Arcanine's Dig scored 98 on retail and 100 on both Definitive builds. It is the same before and after this fix, so it comes from an earlier Definitive change, not isolated here.
+  - Only 5F was read, and 5F was not won. The record is still one per side, as noted above.
+
+  **Builds.** Fixed, from `92d28a68e`: FireRed `786ac95ff364ca6606da03b1103b007d2ea3c27a`, LeafGreen `524f1dfa31c2bbd2abb1b88936e08105fdfac635` (the hashes recorded above). Pre-fix: the shared `e292a9818` builds, whose gameplay sources match the fix's parent `a6de7b7c0`: FireRed `191b37030d2f436337865d1fbb7f9cb291425498`, LeafGreen `2cdba92f773c7d051a46b1f738b365c2a300d404`. Retail controls: `COMPARE=1` rev1 builds of `92d28a68e`, matching `firered_rev1.sha1` and `leafgreen_rev1.sha1`.
+
+  **Evidence**, in the shared queue's `archive/tower-intimidate/`: `run-001` builds, plus a first trial that failed on two harness faults (a critical hit knocked out the player on Single 5F; the faint handler could not pick a replacement in doubles); `run-002` FireRed trial, 19/19; `run-003` the full matrix, with logs and screenshots. Replay, with `RUN` that `run-003` folder:
+
+  ```powershell
+  python -B tests/intimidateai/tower.py --replay --game fr --workdir RUN/work-fr
+  python -B tests/intimidateai/tower.py --replay --game lg --workdir RUN/work-lg
+  ```
+
+  **Read-slot check (2027-01-01, offline, reviewed).** The validator checked the Ability each AI battler read but accepted it from either player slot in doubles. It now requires every read of a player Pokémon by the deciding battler to come from the row's target slot (Singles 0; Doubles 0 or 2). A failure names the session, row, deciding battler, expected slot and recorded slot, for example `double-5f/right-volt-absorb: b3 read Ability from player slot 0, wanted slot 2`. Repeated reads are still accepted. The archived logs already recorded the correct slots, so no result above changes.
+
+  - Replay of the complete `run-003` matrix: 120/120 verdicts as expected, with 53 passes and seven expected pre-fix failures per game. The 60 verdict lines per game match `step-test-fr.log` and `step-test-lg.log`.
+  - `tests/intimidateai/tower_controls.py`: 60/60 controls passed, 30 per game. In scratch copies of the logs, only the slot field of `read` records changed. For retail, pre-fix and fixed, the Double rows move each AI battler's reads both ways (left target to slot 2, right target to slot 0), either all of them or only one beside valid reads. One Single read per build moves to slot 2. Each edit failed only its own row, with only the slot mismatch (`WRONG` on pre-fix rows). Unchanged, restored and repeated-read copies passed.
+  - The previous validator, run on the same edited copies, accepted all 27 wrong-slot edits per game (60/60, same verdict lines). With the new validator passed as `--previous`, all 54 of those controls failed, so that comparison can fail.
+  - The archive's 283 files had the same SHA-256 hashes before and after. Nothing was rebuilt or assembled and mGBA was not launched. Hardware, cable and wireless link, and Pal Park remain pending.
+
+  To rerun the controls, with RUN the archived run-003 folder:
+
+  ```powershell
+  python -B tests/intimidateai/tower_controls.py --archive RUN
+  ```
 
 ## Preserved glitches
 
