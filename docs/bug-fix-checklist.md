@@ -92,7 +92,7 @@ The historical evidence below comes from EarthBrown's English FireRed 1.1 builds
   Remaining verification
 
   - [x] Dismiss after the "party full" and "only one Pokémon" messages. A separate mGBA run verified both B and See Ya! after each message, with no pending DMA reads from the window buffer and no change in window or heap usage.
-  - [x] Check the allocation-failure return when entering a storage screen. FireLeaf `run-002` through `run-005` verified recovery with the assert bypassed; execution after `0xEFFF` and the separate `CB2_ReturnToPokeStorage` failure remain unconfirmed.
+  - [x] Check the allocation-failure return when entering a storage screen. FireLeaf `run-002` through `run-005` verified recovery with the assert bypassed; the allocation-failure follow-up below adds the `CB2_ReturnToPokeStorage` failure and what the shipped ROMs do after `0xEFFF`.
   - [x] Smoke-test the Hall of Fame and Prof. Oak's PC entries. FireLeaf `run-002` passed these entries.
   - [ ] Test repeated dismissal on physical hardware.
 
@@ -107,7 +107,7 @@ The historical evidence below comes from EarthBrown's English FireRed 1.1 builds
 
   Dismissal and DMA (run-002): each Definitive build passed 40 B and 40 See Ya! cycles, four box round trips, player's PC round trips and two final dismissals, with 0 extra windows or heap bytes and 86 dismissals with no pending DMA read from the freed buffer. Each control ran 5 + 5 cycles and kept 10 extra windows and 54,400 heap bytes.
 
-  Separate finding, still open: a failed heap allocation does not return normally. `AllocInternal`'s no-block path calls `AGBAssert` with stop set, which executes the Thumb opcode `0xEFFF` before the `return NULL`. All four builds contain this path, so it is inherited from retail 1.1, not added by Definitive. With the shipped ROMs under mGBA, what followed depended on the caller: entering storage left a blank screen, and the PC menu's failed window left the menu invisible. Where execution goes after `0xEFFF` was not traced; `run-007`, planned to trace it, was withdrawn before execution.
+  Separate finding: a failed heap allocation does not return normally. `AllocInternal`'s no-block path calls `AGBAssert` with stop set, which executes the Thumb opcode `0xEFFF` before the `return NULL`. All four builds contain this path, so it is inherited from retail 1.1, not added by Definitive. With the shipped ROMs under mGBA, what followed depended on the caller: entering storage left a blank screen, and the PC menu's failed window left the menu invisible. These runs did not trace where execution goes after `0xEFFF` (`run-007`, planned to, was withdrawn before execution); run-012 below did.
 
   | Run | What was done | Observed outcome |
   | --- | --- | --- |
@@ -121,7 +121,7 @@ The historical evidence below comes from EarthBrown's English FireRed 1.1 builds
 
   run-002 and run-005 show the failure branch in `EnterPokeStorage` recovering only once the assert opcode is bypassed; they do not show recovery for the shipped ROMs or hardware. What real hardware does at `0xEFFF` is untested. run-003 to run-005 mark the only free block, so every allocation fails until the marks are removed.
 
-  Unverified: whether normal play can exhaust the heap in Definitive (run-006 exercised only this route), and the second storage allocation's failure path, `CB2_ReturnToPokeStorage`, which was not forced.
+  Unverified at this point: whether normal play can exhaust the heap in Definitive (run-006 exercised only this route), and the second storage allocation's failure path, `CB2_ReturnToPokeStorage`. The follow-up below takes up both.
 
   Reproduce, with matching `.gba` and `.elf` pairs in `DIR` and a portable mGBA (one emulator process):
 
@@ -168,11 +168,156 @@ The historical evidence below comes from EarthBrown's English FireRed 1.1 builds
   - Probe logs carry an empty or small-block free list, the build's own `EnterPokeStorage` return address and five PC/LR samples; without a return, every sampled PC is in BIOS or internal RAM. A missing record fails.
   - `--probe-format run-003` is only for logs from the first probe script, which lacks those three records; it rejects a log that has them. The format is never inferred from the log.
 
-  Limits: `nodebug_alloc_return_on_stack` is written by the Lua from the runner's configuration, not read from the stack, so matching it shows which call site was watched and not that the address was on the stack (`nodebug_stack_returns` in run-004 does not list it). The size and call-site checks read the binaries given by `--romdir`; the logs record no ROM hash. The changed live path was exercised only by calling its fixture checks on the archived binaries, not by a new mGBA run. Still open: where execution goes after `0xEFFF`, and the `CB2_ReturnToPokeStorage` failure case.
+  Limits: `nodebug_alloc_return_on_stack` is written by the Lua from the runner's configuration, not read from the stack, so matching it shows which call site was watched and not that the address was on the stack (`nodebug_stack_returns` in run-004 does not list it). The size and call-site checks read the binaries given by `--romdir`; the logs record no ROM hash. The changed live path was exercised only by calling its fixture checks on the archived binaries, not by a new mGBA run. Open then, and covered below: where execution goes after `0xEFFF`, and the `CB2_ReturnToPokeStorage` failure case.
 
   Archives: `poke-earthbrown-master/build/earthbrown-regression-queue/archive/fl5/run-001` to `run-006`, each with its plan, logs, screenshots and source patch.
 
+  Allocation-failure follow-up (2027-01-01, reviewed; base `fcc085acda676655a89fa361d1e100f46016a0eb`, whose build inputs match `e292a9818`; the four ROM and ELF pairs in the table above; mGBA 0.11.0 private portable copy, `mGBA.exe` SHA-256 `1404a751918ddafa83a2aab9908af9b354876d14079e7a43a928b73b1c0d75da`, built-in BIOS). Test and documentation changes only.
+
+  Result: on the shipped ROMs under mGBA, a failed allocation in `EnterPokeStorage` or `CB2_ReturnToPokeStorage` freezes the game on a black screen, and a failed PC menu window leaves the game running with the menu invisible. All four builds behave the same on each route. No plausible normal-play route to a failure was found in Definitive, so there this is an inherited, latent defect; retail reaches the PC menu failure through the dismissal leak, which Definitive fixes.
+
+  | Archive | What ran | FireRed 1.1 | LeafGreen 1.1 | FireRed Definitive | LeafGreen Definitive |
+  | --- | --- | --- | --- | --- | --- |
+  | run-008 | `run.py`: dismissal, forced entry failure (debugger), Hall of Fame, Oak's PC, `qt.ini` restoration | 5/5 | 5/5 | 5/5 | 5/5 |
+  | run-011 | Forced reopen failure, with a debugger and on no-op copies | 2/2 | 2/2 | 2/2 | 2/2 |
+  | run-012 | Shipped ROMs traced past `0xEFFF` | 4/4 | 4/4 | 3/3 | 3/3 |
+
+  The retail builds' fourth trace is the input-only route, which Definitive cannot reach. Two earlier attempts are kept as failed runs. Both were faults in the new harness, not game results: run-009 (4/8; it counted window releases without setting the breakpoint that counts them) and run-010 (the first trace stopped with "Function called from invalid context"; no other trace ran).
+
+  Dismissal and settings (run-008): each Definitive build passed 40 B and 40 See Ya! cycles with 0 extra windows or heap bytes and 86 releases with no pending DMA read from the freed buffer. Each control still kept 10 windows and 54,400 heap bytes after 5 + 5 cycles. `qt.ini` was restored both where the emulator copy had one (FireRed runs) and where it had none (LeafGreen runs).
+
+  Launcher failures, offline with mocks (`test_launcher.py`, 13/13): the emulator fails to start, exits before logging, dies with a partial log, reports a script error, stalls or passes the overall deadline; an interrupt kills the emulator and restores `qt.ini`; a stale log is not read; a log that cannot be removed stops the run; a missing ROM or unreadable settings start nothing; the suite's exit status and verdict lines.
+
+  Reopen failure, controlled (run-011). The route is Deposit, SUMMARY, B, which returns through `CB2_ReturnToPokeStorage`.
+
+  - Positive control: the same round trip first succeeded. `Alloc` was called from the reopen's return address (`0x808ce82`, `0x808ce56`, `0x808d22e`, `0x808d202` in table order) for 25,276 bytes and returned a block.
+  - Debugger intervention: at that same call the size was raised so that it had to fail. `Alloc` returned 0, `AGBAssert` was reached at line 174 with stop 1, and its stop argument was cleared. The game returned to the storage menu: the storage screen was never shown, the exit callback ran once, the cursor stayed on Deposit and moved with input, and windows and 18,072 heap bytes were unchanged. A full reentry and summary round trip then succeeded.
+  - Temporary no-op ROM copies, no breakpoint: the heap's two large free blocks were marked used when the callback appeared and freed afterwards. Same return and retry.
+  - The retry's closing dismissal left one window on each retail control (the known leak) and none on Definitive.
+
+  These show that the game's own failure branch works if execution continues. They do not show what the shipped ROMs do.
+
+  Shipped ROMs past `0xEFFF` (run-012). Unmodified ROMs, no breakpoint or debugger, stepped one instruction at a time. As in every run here, an injected helper first sets up the new game. The entry, reopen and menu traces then mark the heap's large free blocks used by a memory write and free them at the exception; the input-only trace (18 dismissals, then open the PC) writes nothing more. All 14 traces begin alike:
+
+  1. `0xEFFF` (at `0x81e3ba8`, `0x81e3b84`, `0x81e44ec`, `0x81e44c8` in table order) raises the undefined instruction exception.
+  2. mGBA's built-in BIOS handler (header byte `0x9C` is `0x21`, not `0xA5`) returns to the halfword before `0xEFFF`, which is the second half of `bl AGBPrintFlush`.
+  3. That half alone jumps to LR + `0xFCC`, with LR left over from `AGBPrintFlush`, and lands in the middle of libgcc's `_fpadd_parts`.
+  4. About 185 instructions after the exception, this soft-float code returns through whatever the stack holds at that depth, and the routes part:
+
+  | Failed allocation | Where it returns | What followed |
+  | --- | --- | --- |
+  | Storage entry | Into `gTasks` (data run as code), later to address 0 | Undefined instruction loop |
+  | Summary reopen | Address 0 | Undefined instruction loop |
+  | PC menu window (forced and input-only) | `CreatePCMainMenu`, just after its `AddWindow` call | The game runs on |
+
+  In the loop, interrupts are still served but no main-loop code runs, and the screen is black 600 frames later. On the PC menu route, `CreatePCMainMenu` takes what `r0` holds as its window, stores window 0, and the main loop resumes; 600 frames later the message box is drawn, the menu window is not, and `Task_PCMainMenu` is waiting for input. This agrees with two earlier observations made without stepping: the blank screen in run-003 and run-004, and the invisible menu in run-006, where scripted inputs carried on through visit 40. No trace changed the save file (still all `0xFF`; none of these runs saves).
+
+  What the statements above rest on:
+
+  - Observed: the addresses, jumps and returns, once per route per build (the input-only route on the two retail builds).
+  - Inferred from samples: that the loop never ends (2,000,000 stepped instructions, then eight samples after 600 frames).
+  - Emulator-specific: mGBA's built-in BIOS. Stepping from inside a frame callback reenters the emulator core, and the harness restores mGBA's script context after each step (cause read from mGBA's 0.11 and master source).
+  - Unverified: a real BIOS or hardware; which RAM the stray instructions write and whether play stays sound after the menu failure; audio during any of these states.
+
+  Other routes to heap exhaustion (source inspection only). The heap is reinitialised on every return to the field and at boot, title, link and battle setup, so a leak can only build up inside one field overlay or one storage visit. Checked: storage teardown and its wallpaper and background buffers, the summary screen (including switching Pokémon), naming screen, bag, TM Case, Berry Pouch, item PC, and window add and remove counts in the field overlays (player's PC, script menu, start menu, shop, money, coins, elevator list). No plausible sequence was found, so no exhaustion probe was queued. Not every allocation site was audited, peak use was not measured, and the overlay check counts calls rather than paths.
+
+  Source reading only, not executed and not reachable on the shipped ROMs as traced: if a reopen failed and the game carried on, a Pokémon held while viewing its summary would be lost, because `LoadSavedMovingMon` would not run and the next `InitCursor` clears the held flag.
+
+  Reproduce, with matching pairs in `DIR` (one emulator process at a time):
+
+  ```
+  python -B tests/pcwindow/alloc_paths.py --mgba PORTABLE\mGBA.exe --romdir DIR --workdir OUT --modes forced nop
+  python -B tests/pcwindow/alloc_paths.py --mgba PORTABLE\mGBA.exe --romdir DIR --workdir OUT2 --modes trace_entry trace_return trace_menu
+  python -B tests/pcwindow/alloc_paths.py --mgba PORTABLE\mGBA.exe --romdir DIR --workdir OUT2 --modes trace_leak --roms pokefirered_rev1 pokeleafgreen_rev1
+  python -B tests/pcwindow/test_launcher.py
+  ```
+
+  Replay offline; all exit 0. `ARCHIVE` is `archive/fl5`:
+
+  ```
+  python -B tests/pcwindow/run.py --replay --workdir ARCHIVE\run-008\work --romdir ARCHIVE\run-008\roms
+  python -B tests/pcwindow/test_replay.py --workdir ARCHIVE\run-008\work --romdir ARCHIVE\run-008\roms
+  python -B tests/pcwindow/alloc_paths.py --replay --workdir ARCHIVE\run-011\work --romdir ARCHIVE\run-011\roms --modes forced nop
+  python -B tests/pcwindow/test_alloc_paths.py --workdir ARCHIVE\run-011\work --romdir ARCHIVE\run-011\roms --modes forced nop
+  python -B tests/pcwindow/alloc_paths.py --replay --workdir ARCHIVE\run-012\work --romdir ARCHIVE\run-012\roms --modes trace_entry trace_return trace_menu
+  python -B tests/pcwindow/alloc_paths.py --replay --workdir ARCHIVE\run-012\work --romdir ARCHIVE\run-012\roms --modes trace_leak --roms pokefirered_rev1 pokeleafgreen_rev1
+  python -B tests/pcwindow/test_alloc_paths.py --workdir ARCHIVE\run-012\work --romdir ARCHIVE\run-012\roms --modes trace_entry trace_return trace_menu
+  python -B tests/pcwindow/test_alloc_paths.py --workdir ARCHIVE\run-012\work --romdir ARCHIVE\run-012\roms --modes trace_leak --roms pokefirered_rev1 pokeleafgreen_rev1
+  ```
+
+  | Archive | Replayed verdicts | Existing controls: unchanged baselines | Existing controls: damaged copies rejected |
+  | --- | --- | --- | --- |
+  | run-008 | 16/16 | 4/4 | 110/110 |
+  | run-011 | 8/8 | 8/8 | 168/168 |
+  | run-012 | 14/14 | 14/14 | 230/230 |
+
+  Replay tightened (2027-01-01, reviewed). Offline work on the logs and binaries above: no ROM build, stub assembly or mGBA run. The verdicts, controls and mocks above were repeated with it and gave the same totals.
+
+  Until now a trace passed once it reached the expected caller, size, assert and `0xEFFF`; what followed was recorded but not judged. `alloc_paths.py` now also requires it, using each ROM's code and symbols and the logger's PC convention:
+
+  - All routes: 96 whole instruction steps whose pc, `lr` and `sp` the ROM's Thumb instructions allow; the handler returns to the halfword before `0xEFFF` with the logged `lr`, and the half `bl` lands in `_fpadd_parts`. Jump records are whole, numbered, in the order first taken and match `edges`; direct branches from Thumb code go where the instruction says. `after_steps`, eight later samples, both callback records and the menu task are present.
+  - Storage entry: `__divdi3` returns once into `gTasks`, game code later jumps to address 0, and the undefined instruction vector and the return to address 0 are each taken at least 1,000 times.
+  - Summary reopen: the same, with `__divdi3` returning straight to address 0.
+  - Both storage routes: every later sample and `after_steps` is outside game code, at least one sample is in undefined mode, and there is no PC menu task.
+  - PC menu (forced and input-only): `__divdi3` returns just after `CreatePCMainMenu`'s `AddWindow` call, jumps then record that function and the main loop's wait, no second exception is recorded, all eight samples are in `WaitForVBlank` called from `AgbMain`, and `Task_PCMainMenu` is in state 2 with window 0.
+
+  `--replay` now writes nothing; it previously rewrote `path.txt` beside each log. A live run still writes it. A selection with nothing to judge, such as `trace_leak` with only Definitive ROMs, exits nonzero before creating a folder, assembling the stub or starting mGBA; `test_alloc_paths.py` does the same instead of reporting `0/0 passed`.
+
+  New controls (`test_alloc_after.py`). Each damaged copy is written to the scratch folder and read back, with `trace_complete=1` and `done=1` unchanged, and must be rejected for its named reason. They remove post-exception records, malform or contradict step and jump records, and change later samples or menu state to contradict the route.
+
+  | Archive | Unchanged baselines | Damaged copies rejected | Command line checks |
+  | --- | --- | --- | --- |
+  | run-012 | 14/14 | 704/704 | 7/7 |
+  | run-011 | 8/8 | none (no traces) | 7/7 |
+
+  The command line checks run on a scratch copy of the logs with a marker `path.txt`: a passing replay, a failing one, a missing log and missing mode folders leave every file's bytes and time unchanged and create nothing; the three empty selections fail. Given the same damaged logs (a one-off comparison, not part of the script), the earlier judge accepted 676 of the 704. All 2,286 files under `archive/fl5` had the same SHA-256, size and time before and after, so the queue's original verdicts stand.
+
+  ```
+  python -B tests/pcwindow/test_alloc_after.py --workdir ARCHIVE\run-012\work --romdir ARCHIVE\run-012\roms --scratch SCRATCH
+  python -B tests/pcwindow/test_alloc_after.py --workdir ARCHIVE\run-011\work --romdir ARCHIVE\run-011\roms --scratch SCRATCH2 --modes forced nop
+  ```
+
+  Limits of these checks:
+
+  - Later samples and jumps are evidence for the observed interval only (2,000,000 stepped instructions, then eight samples after 600 frames). A jump record has its first occurrence and count, not its last.
+  - This is not an emulator. Register values and flags are not recomputed, so either outcome of a conditional branch passes. The BIOS handler is only required to run forwards in undefined mode: it is not in the ROM, and the logged `bios_words` stop before it. IWRAM code, and jumps from ARM code, data or the BIOS, are not decoded.
+  - Records rewritten consistently with each other and the ROM would pass; the logs carry no ROM hash.
+  - The route outcomes are what these builds did under mGBA's built-in BIOS. Another emulator version could fail them without the game having changed, as could a live menu trace with a later sample taken during an interrupt.
+  - The stricter judge has only been run on existing logs, not in a live mGBA run.
+
+  SHA-256 of the test files at that point: `alloc_paths.py` `06d87ae37f1a1e54bdbbc69678e60398096c501a89825996ae97ee816ef1d90b`, `test_alloc_paths.py` `7eb0cfc22c699a35c91c75c7d53ebd247c92dbec1054780fa4120219655e85b4`, `test_alloc_after.py` `30ded0a567b35291e26454fed4a3bec9c27b6a6d6e0dad696a15ea34f51042bb`, `test_launcher.py` `3298f5756e152f596c4df1bec96224ee6f77adc47c994f8b0fcc4b51126c18f1`, `alloc_paths.lua` `ccce64bea2f9ba669888393e3aa456df13f94c80542946bac727c71a35e98db8`. run-011 and run-012 were captured with `alloc_paths.py` `56d3072051c3679472cd097cb4d6b85ec18075513850967dd3f50ebb55b96e3c`; run-011 also used an earlier Lua without the script-context fix. Each run keeps its composed Lua under `work/<mode>/lua`. The queue's `source.patch` is empty because these files are untracked.
+
+  Logged PC validation (2027-01-01, reviewed). An offline review found that all six PC menu traces in run-012 (four forced, two retail input-only) still passed with either of two edits: `after_steps` with pc `0xFFFFFFFF`, or a Thumb sample in `WaitForVBlank` moved to an odd address. `alloc_paths.py` now checks every logged state that has a CPSR: the 96 instruction steps, `after_steps` and the eight later samples. The instruction address is the pc less the logger's read-ahead (4 bytes in ARM state, 2 in Thumb); it must be 4-byte aligned in ARM state, 2-byte aligned in Thumb state, and lie in:
+
+  - steps, and the storage routes' later states: the BIOS, IWRAM or this ROM's image. The existing exception-loop checks then narrow the later states as before.
+  - PC menu `after_steps` and later samples: IWRAM or this ROM's image. The existing `WaitForVBlank` checks are unchanged.
+
+  A failure names the record, its pc and its CPSR. The logs and binaries are the archived ones: no ROM build, stub assembly or mGBA run.
+
+  | Check | Result |
+  | --- | --- |
+  | Replayed verdicts: run-008, run-011, run-012 | 16/16, 8/8, 14/14 (38/38) |
+  | New PC edits, two on each of the six PC menu traces | 12/12 rejected, each for its own reason and no other |
+  | Post-exception damaged copies (run-012) | 704/704 rejected |
+  | Earlier damaged copies: run-008, run-011, run-012 | 110/110, 168/168, 230/230 (508/508) |
+  | Command line checks: run-011, run-012 | 7/7, 7/7 (replay writes nothing; empty selections fail before creating anything) |
+  | Launcher mocks | 13/13 |
+
+  The 12 new controls are part of `test_alloc_after.py`, counted apart as `menu PC edits`; its command above needs no new arguments. One-off comparisons, not part of the scripts: the earlier judge accepted all 12 edited logs. It also accepted a pc moved by 1 or 2 bytes in a storage trace's later ARM sample (8 traces each) or `after_steps` (moved by 2, 8 traces), and by 1 in a BIOS or ROM step (14 traces each); the new judge rejects all of these. All 2,286 files under `archive/fl5` had the same SHA-256, size and time before and after.
+
+  Further limits:
+
+  - Range and alignment do not show that the address is the right one: an aligned address in the wrong function or in data passes unless another check rejects it.
+  - Jump records carry no CPSR, so this check does not cover them. Neither `lr` nor `sp` is range checked.
+  - A live PC menu trace whose `after_steps` fell inside the BIOS (an interrupt or SWI) would now fail. No archived trace has one.
+
+  SHA-256 of the changed test files: `alloc_paths.py` `ca8603f1a1b5ad324139698916063e645c990b247495a9aa10571e39fe663af3`, `test_alloc_after.py` `74f82b86839a89f1daff681ed300ac011d70c28cd99e81535de1bf7b0aef5a3f`. The other three are unchanged.
+
+  Still pending: a real BIOS, physical hardware, Game Link Cable, Wireless Adapter, linked play and Pal Park.
+
   Pending: physical hardware, Game Link Cable, Wireless Adapter and Pal Park.
+
+  Remaining validation: real BIOS behavior, physical hardware, Game Link Cable, Wireless Adapter, linked play and Pal Park remain pending. The stricter replay has not been run live in mGBA.
 
 - [x] **Party reorder buffer leak** — Free both animation buffers after each completed party swap.
 
