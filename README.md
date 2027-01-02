@@ -78,7 +78,7 @@ The Safari Zone bait and rock investigation and regression checks are documented
 
 ## Build
 
-Use the existing pret build toolchain and setup instructions in `INSTALL.md`. Run `make fireleafdefinitive_firered` or `make fireleafdefinitive_leafgreen` for the English revision 1 builds. Outputs are `pokefireleafdefinitive_firered.gba` and `pokefireleafdefinitive_leafgreen.gba`.
+Follow the [installation and compilation instructions](INSTALL.md) to set up the pret build toolchain. Run `make fireleafdefinitive_firered` or `make fireleafdefinitive_leafgreen` for the English revision 1 builds. Outputs are `pokefireleafdefinitive_firered.gba` and `pokefireleafdefinitive_leafgreen.gba`.
 
 Stock comparison targets remain available, including `make compare_firered_rev1` and `make compare_leafgreen_rev1`. Regression runners use mGBA 0.11 and accept ROM paths for the relevant build. Their defaults generally target the FireRed Definitive build. Build each ROM and its matching ELF before testing.
 
