@@ -389,6 +389,7 @@ callbacks:add("frame", function()
     if not ok then log("error", tostring(err)) end
     if not ok or coroutine.status(main) == "dead" then
         finished = true
+        battleStarted = false -- the breakpoints stay set; nothing may follow "done"
         log("done", "1")
     end
 end)

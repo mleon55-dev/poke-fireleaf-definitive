@@ -1,26 +1,32 @@
 #!/usr/bin/env python3
-"""Status-curing Ability on entry: stock FireRed 1.1 against EarthBrown.
+"""Status-curing Ability on entry: retail 1.1 against FireLeaf Definitive.
 
-Build both first (make compare_firered_rev1; make fireleafdefinitive). Each case starts a
-new game with no save file, so no existing save is read or written, then fights
-one scripted wild battle through the ordinary menus.
+Build both first, or point --romdir at a folder holding each .gba and .elf; it
+is only read. Run one game pair at a time, retail first:
+    --roms pokefirered_rev1 pokefireleafdefinitive_firered
+    --roms pokeleafgreen_rev1 pokefireleafdefinitive_leafgreen
+Each case starts a new game with no save file, so no existing save is read or
+written, then fights one scripted wild battle through the ordinary menus.
+battle.py covers trainer, doubles and forced-switch routes.
+
+A log is judged only if it holds no "error" record and ends with exactly one
+"done|1", directly after its one "end" record. --replay FOLDER judges the saved
+run folders in FOLDER the same way, without mGBA; it only reads them. Give the
+--romdir that made the logs. controls.py damages copies of saved logs to check
+that they are refused.
 
 The check is made at the first moment the incoming Pokemon is active: the first
 time after it enters that a move starts or the player is asked to act. That is
 before any move can cure it through the ordinary end-of-move check.
 
-EarthBrown must be cured there. Stock is the control and is expected to show the
+Definitive must be cured there. Retail is the control and is expected to show the
 delay. The "control-*" cases have an Ability that does not cure the status, and
 the "link-*" cases flag the battle as a link battle while Pokemon enter; both must
-match stock move for move, including the RNG state.
+match retail move for move, including the RNG state.
 
-The "link-*" cases also check that EarthBrown's cure helpers leave
-gBattlescriptCurrInstr alone while the battle is flagged. Stock and the build
-from before the fix have no helpers, so there is nothing to check on them.
-
-To run the build from before the fix, keep its .gba and .elf in a folder and
-pass its path without extension. It is judged as EarthBrown, so it should fail:
-    --roms pokefirered_rev1 build/abilitycure-test/prefix/pokefireleafdefinitive_firered pokefireleafdefinitive_firered
+The "link-*" cases also check that Definitive's cure helpers leave
+gBattlescriptCurrInstr alone while the battle is flagged. Retail has no helpers,
+so there is nothing to check on it.
 """
 import argparse
 import bisect
@@ -66,7 +72,11 @@ def icon_checks(folder, records):
     """At every action menu the PAR icon must agree with the status in memory."""
     problems = []
     for index, record in enumerate((r for r in records if r["kind"] == "menu"), 1):
-        rows = read_png(next(folder.glob(f"*-menu{index}.png")))
+        shot = next(folder.glob(f"*-menu{index}.png"), None)
+        if shot is None:
+            problems.append(f"menu{index}: no screenshot")
+            continue
+        rows = read_png(shot)
         for battler, (left, top, right, bottom) in enumerate(ICON_BOXES):
             shown = sum(rows[y][x] == PAR_COLOUR for y in range(top, bottom) for x in range(left, right)) > 40
             paralyzed = bool(record["mons"][battler]["status"] & PAR)
@@ -112,9 +122,13 @@ LINK_SITES = {
 }
 
 
+def is_definitive(rom):
+    return Path(rom).name.startswith("pokefireleafdefinitive_")
+
+
 def symbols(args, rom):
     """Addresses the script needs, and every ROM function for naming callers."""
-    text = subprocess.run([tool(args, "nm"), "-n", str(REPO / f"{rom}.elf")], check=True,
+    text = subprocess.run([tool(args, "nm"), "-n", str(Path(args.romdir) / f"{rom}.elf")], check=True,
                           capture_output=True, text=True).stdout
     found, functions = {}, []
     for parts in (line.split() for line in text.splitlines()):
@@ -146,7 +160,7 @@ def vblank_ranges(functions, table):
 
 def call_sites(args, rom):
     """EarthBrown cure helpers, and {return address: site name} for calls to them."""
-    text = subprocess.run([tool(args, "objdump"), "-d", str(REPO / f"{rom}.elf")], check=True,
+    text = subprocess.run([tool(args, "objdump"), "-d", str(Path(args.romdir) / f"{rom}.elf")], check=True,
                           capture_output=True, text=True).stdout
     helpers, sites, function = {}, {}, ""
     for line in text.splitlines():
@@ -169,7 +183,7 @@ def cursor_checks(rom, scenario, sites, calls):
         return [], ""
     if not sites:
         # Only a build from before the fix may lack the helpers.
-        missing = ["no cure helpers found"] if rom == "pokefireleafdefinitive_firered" else []
+        missing = ["no cure helpers found"] if is_definitive(rom) else []
         return missing, " cursor=no-helpers"
     problems, reached = [], set()
     for site, flag, before, after in calls:
@@ -297,18 +311,70 @@ def compare(scenario, kind, seen, stock):
     # The paralyzed lead is four times slower, so stock lets the foe move first.
     elif kind == "fireleafdefinitive" and scenario == "lead":
         if (stock["order"][:1], seen["order"][:1]) != ("1", "0"):
-            problems.append(f"first mover: stock {stock['order'][:1]}, EarthBrown {seen['order'][:1]}, "
+            problems.append(f"first mover: retail {stock['order'][:1]}, Definitive {seen['order'][:1]}, "
                             "wanted 1 and 0")
     return problems
 
 
+def completion(text, scenario):
+    """Why the log is not a finished run of this scenario, or None."""
+    records = [line.split("|") for line in text.splitlines()]
+    errors = ["|".join(record[1:]) for record in records if record[0] == "error"]
+    if errors:
+        return f"logged error: {errors[0]}"
+    done = [i for i, record in enumerate(records) if record[0] == "done"]
+    if not done:
+        return 'no "done|1" record: the script did not finish'
+    if len(done) > 1:
+        return f'{len(done)} "done" records, wanted one "done|1"'
+    if records[done[0]] != ["done", "1"]:
+        return f'completion record is "{"|".join(records[done[0]])}", wanted "done|1"'
+    if done[0] != len(records) - 1:
+        return '"done|1" is not the last record'
+    ends = [i for i, record in enumerate(records) if record[0] == "end"]
+    if ends != [len(records) - 2]:
+        return 'wanted exactly one "end" record, directly before "done|1"'
+    # end|outcome|status of each party Pokemon. The cases that enter at battle start have one.
+    end = records[-2]
+    if len(end) != (3 if scenario in ONE_TURN else 4) or not all(re.fullmatch("[0-9]+", f) for f in end[1:]):
+        return f'malformed "end" record: "{"|".join(end)}"'
+    return None
+
+
+def finished(log):
+    """Whether a whole "done" line has been written yet. completion() judges it."""
+    return log.exists() and re.search(r"^done\|.*\n", log.read_text(errors="replace"), re.M) is not None
+
+
+def run_folder(work, rom, scenario):
+    return work / f"{rom.replace('/', '_').replace(chr(92), '_')}-{scenario}"
+
+
+def judge_folder(folder, rom, scenario, syms):
+    """Verdict on one run's log and screenshots, live or saved."""
+    _, functions, (_, sites) = syms
+    kind = "fireleafdefinitive" if is_definitive(rom) else "stock"
+    log = folder / "run.log"
+    text = log.read_text(errors="replace") if log.exists() else ""
+    problem = completion(text, scenario) if text else "no log: the script never ran"
+    if problem:
+        return kind, [f"{problem} (see {log})"], "", None
+    try:
+        records, result = parse(log, functions)
+        problems, detail, seen = judge(kind, scenario, records, result)
+        cursor_problems, cursor_detail = cursor_checks(rom, scenario, sites, result.get("cursor", []))
+        problems = cursor_problems + icon_checks(folder, records) + problems
+    except (ValueError, KeyError, IndexError) as error:
+        return kind, [f"malformed record: {error!r} (see {log})"], "", None
+    return kind, problems, detail + cursor_detail, seen
+
+
 def run(args, work, rom, scenario, stub, syms):
     sym, functions, (helpers, sites) = syms
-    kind = "fireleafdefinitive" if Path(rom).name == "pokefireleafdefinitive_firered" else "stock"
-    folder = work / f"{rom.replace('/', '_').replace(chr(92), '_')}-{scenario}"
+    folder = run_folder(work, rom, scenario)
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir()
-    path = Path(shutil.copy(REPO / f"{rom}.gba", folder))
+    path = Path(shutil.copy(Path(args.romdir) / f"{rom}.gba", folder))
     log, script = folder / "run.log", work / "autorun.lua"
     table = ",".join(f"{k}={v}" for k, v in sym.items())
     cfg = (f"local CFG = {{scenario='{scenario}', log=[[{log}]], dir=[[{folder.as_posix()}]], "
@@ -326,7 +392,7 @@ def run(args, work, rom, scenario, stub, syms):
         process = subprocess.Popen(command + [str(path)])
         try:
             deadline = time.time() + args.timeout
-            while time.time() < deadline and process.poll() is None and "done" not in parse(log)[1]:
+            while time.time() < deadline and process.poll() is None and not finished(log):
                 time.sleep(0.5)
         finally:
             if process.poll() is None:
@@ -337,36 +403,37 @@ def run(args, work, rom, scenario, stub, syms):
             settings.unlink(missing_ok=True)
         else:
             settings.write_bytes(saved)
-    records, result = parse(log, functions)
-    if "error" in result or "done" not in result:
-        reason = result.get("error") or ("script ran but did not finish" if result else "script never ran")
-        return kind, [f"{reason} (see {log})"], "", None
-    problems, detail, seen = judge(kind, scenario, records, result)
-    cursor_problems, cursor_detail = cursor_checks(rom, scenario, sites, result.get("cursor", []))
-    return kind, cursor_problems + icon_checks(folder, records) + problems, detail + cursor_detail, seen
+    return judge_folder(folder, rom, scenario, syms)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--mgba", default=r"C:\mGBA-0.11.0\mGBA.exe")
     parser.add_argument("--msys", default=r"C:\msys64")
+    parser.add_argument("--romdir", default=str(REPO), help="folder holding the .gba and .elf pairs; only read")
     parser.add_argument("--workdir", default=str(REPO / "build" / "abilitycure-test"),
                         help="must be outside %%TEMP%%, or mGBA stops on a warning dialog")
     parser.add_argument("--roms", nargs="+", default=["pokefirered_rev1", "pokefireleafdefinitive_firered"],
                         help="stock must come first: the others are compared with it")
     parser.add_argument("--scenarios", nargs="+", default=list(CASES), choices=list(CASES))
     parser.add_argument("--timeout", type=int, default=240, help="seconds per mGBA run")
+    parser.add_argument("--replay", help="judge the saved run folders in this folder; no mGBA, nothing written")
     args = parser.parse_args()
 
-    work = Path(args.workdir)
-    work.mkdir(parents=True, exist_ok=True)
-    stub = build_stub(args, work)
+    work = Path(args.replay or args.workdir)
+    if not args.replay:
+        work.mkdir(parents=True, exist_ok=True)
+        stub = build_stub(args, work)
     tables = {rom: (*symbols(args, rom), call_sites(args, rom)) for rom in args.roms}
     stock, failed = {}, {rom: 0 for rom in args.roms}
     for scenario in args.scenarios:
         for rom in args.roms:
             try:
-                kind, problems, detail, seen = run(args, work, rom, scenario, stub, tables[rom])
+                if args.replay:
+                    folder = run_folder(work, rom, scenario)
+                    kind, problems, detail, seen = judge_folder(folder, rom, scenario, tables[rom])
+                else:
+                    kind, problems, detail, seen = run(args, work, rom, scenario, stub, tables[rom])
                 if kind == "stock":
                     stock[scenario] = seen
                 elif seen:

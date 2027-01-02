@@ -484,6 +484,131 @@ The historical evidence below comes from EarthBrown's English FireRed 1.1 builds
 
   Independent Codex review: verified the guard precedes the cursor assignment in `TryCureStatusOnEntry`. Rebuilt EarthBrown and checked `compare_firered_rev1` (`OK`), with ROM SHA-1 values matching those above. A fresh mGBA run passed all six link-flagged cases on stock FireRed 1.1 and fixed EarthBrown, including lead, replacement, switch and Trace paths. The archived pre-guard ROM failed the cursor assertion on the link lead (`0x00000000` changed to `0x081D8CC3`). Focused lead, faint and ordinary-switch runs passed on fixed EarthBrown; the archived pre-fix ROM reproduced the delayed cure for lead and faint. The broader 16-case results above are Claude's final run. Physical link play and the other battle paths listed here remain open.
 
+  Frame timing follow-up (2027-01-01). The entry check made some wild battles reach the first menu one frame (two VBlank `Random()` calls) later than retail 1.1. `AbilityBattleEffects` reads two party species before it looks at any Ability, about 18 scanlines, in a frame where retail had 10 to spare. `TryCureStatusInScript` now calls it only when `HasCurableStatus` finds a Pokémon with a condition its own Ability removes. That function must stay in step with `ABILITYEFFECT_IMMUNITY`. In mGBA, Definitive FireRed and LeafGreen then matched retail's frame and `Random()` counts up to the first menu in five cases each (`pass-par`, `roar-wild`, `ab-nocure-par`, `spikes-switch`, `tr-whirlwind-own`). All four retail builds still match, and the Ability Cure suites passed 240 of 240 runs on both versions. A battle where a cure does happen still takes the extra time. Not checked on hardware.
+
+  The probe reuses `battle.py` and `battle_test.lua` from the Ability Cure battle follow-up, which must be in `tests/abilitycure`.
+
+  ```powershell
+  rtk proxy python tests/introframe/probe.py --abilitycure tests/abilitycure --romdir <roms> --mgba <private mGBA.exe> --workdir <new folder> --mode quiet-suite --games firered leafgreen --cases pass-par roar-wild ab-nocure-par spikes-switch tr-whirlwind-own --parity
+  ```
+
+  Completion check (2027-01-01). A probe log must end with exactly one `done|1`, directly after its `quiet` record (quiet modes) or `end|menu` record (trace mode). The 40 recorded quiet-suite and parity verdicts of `intro-frame\run-004` replay unchanged. Its 12 trace verdicts fail the check: breakpoints stayed set and each log continues for 32 to 103 main-loop iterations after `done|1`. `battle_test.lua` in the Ability Cure follow-up now stops that logging. A live trace-only run with the same ROMs, `intro-frame\run-007`, passed 12/12 with every log ending at `done|1` and a `step-trace.log` identical to `run-004`'s. Physical hardware, cable and wireless link, and Pal Park remain pending.
+
+  Record validation (2027-01-01). The `quiet` record, and in trace mode the `end` record and every `vb`, `wait` and `mark` record, must have exactly the fields the Lua writes, each within the limits below. A PASS verdict is printed only after all of that, the conversion of the numbers the summary reads and, in trace mode, the search for a battle-start window. Earlier versions first let cut records through, then checked fields for digits only: a 5,000-digit `quiet` frame count printed PASS, raised a traceback and ended the batch, and a 5,000-digit trace outcome passed with exit 0. A bad log now gets one FAIL for its own case and variant, the diagnostic names the game, case, variant, line, record and field, the others are still judged and the exit status is 1. With `--parity` a case whose retail or Definitive log is unusable fails parity too. The `done|1` rule, the timing comparisons and the output for good logs are unchanged. The limits changed only `probe.py`, `controls.py` and this entry; no ROM or stub was built, mGBA was not started and no queue job was submitted. Reviewed by Codex on 2027-01-01.
+
+  A number must be written as the Lua writes it (`0` or digits with no leading zero, sign, space or underscore) and be no longer than its limit before `int()` is called.
+
+  | Record and field | Allowed | From |
+  | --- | --- | --- |
+  | `quiet` frames | 0..6000 | `probeRun` waits at most 6000 frames for the menu |
+  | `quiet` `Random()` calls | 0..200000 | `advances()` searches that far, then logs -1 |
+  | `quiet` last frame; `vb`, `wait`, `mark` frame | 0..4294967295 | `emu:currentFrame()`; mGBA 0.11's `frameCounter` returns `uint32_t` |
+  | `vb`, `wait`, `mark` scanline | 0..227 | `VCOUNT`, 228 lines |
+  | `end` outcome | 0..10, 128..131, then only 0 (next entry) | `B_OUTCOME_*`; a link run adds 128 to nothing, won, lost or drew |
+  | `end` status, each of 12 party slots | 0..4095 | `STATUS1_*` bits up to the toxic counter |
+  | `end` HP, each of 12 party slots | 0..714 | highest possible: base HP 255, level 100, 31 IVs, 252 EVs |
+  | `wait` main and controller functions | 8 lowercase hex digits (unchanged) | `%08x` |
+
+  Diagnostics, from the mixed-batch controls:
+
+  ```text
+  firered   pass-par           retail  INCOMPLETE line 7: malformed "quiet" record, field frames: 5000 characters starting '111111111111' is not a number in 0..6000
+  firered   tr-whirlwind-own   def     INCOMPLETE line 2072: malformed "end" record, field player slot 1 HP: '715' is not a number in 0..714
+  leafgreen pass-par           nocure  INCOMPLETE line 1343: malformed "wait" record, field scanline: '228' is not a number in 0..227
+  ```
+
+  | Check | FireRed | LeafGreen |
+  | --- | --- | --- |
+  | Ability Cure verdicts, wild (`run.py --replay`), `r3\run-008`/`run-010` and `intro-frame\run-005`/`run-006` | 64/64 | 64/64 |
+  | Ability Cure verdicts, battle (`battle.py --replay`), `r3\run-009`/`run-011` and `intro-frame\run-005`/`run-006` | 176/176 | 176/176 |
+  | Of the 480, identical to the queue record | 240/240 | 240/240 |
+  | Quiet-suite and parity, `intro-frame\run-004`, output identical to `step-quiet-suite.log` | 20/20 | 20/20 |
+  | Traces, `intro-frame\run-007`, output identical to `step-trace.log` | 6/6 | 6/6 |
+  | `intro-frame\run-004` traces, rejected for records after `done\|1` | 6/6 | 6/6 |
+  | Battle smoke, `intro-frame\run-008`, identical to queue | 4/4 | 4/4 |
+  | `tests/introframe/controls.py` | 501/501 | 501/501 |
+  | `tests/abilitycure/controls.py` | 87/87 | 87/87 |
+  | `hardening\controls.py` (plus its one diagnosis check) | 78/78 | 78/78 |
+
+  `reasons.py` again rejected all 6,876 completion and status roll edits and accepted the 20 recorded cure omissions. The 6,031 files of `r3\run-008` to `run-011`, `intro-frame\run-001` to `run-008` and `fireleaf-shared\e292a9818` hashed the same before and after.
+
+  `tests/introframe/controls.py` damages retail, Definitive and `nocure` logs in turn. At that step it added 242 controls per game to the earlier 259: for each of the 31 numeric trace fields and 3 quiet counters, one past the limit and 5,000 digits (the two reported edits among them); text `int()` would accept; the gaps in the outcome values; largest, zero and other in-range values, which then passed (a nonzero outcome now fails, next entry); and a second mixed batch per mode whose first judged log is bad. Each damaged log must get exactly one verdict, FAIL. The `probe.py` from before the limits fails 236 of the 501 per game: it passed 198 of the damaged logs, rejected 36 with a traceback or without naming the field, and failed both new batches.
+
+  Replay from this checkout. `<new folder>` must not exist and must be outside the archives:
+
+  ```powershell
+  rtk proxy python -I -B tests\introframe\controls.py --quiet C:\Users\Michael\Documents\poke-earthbrown-master\build\earthbrown-regression-queue\archive\intro-frame\run-004\quiet-suite --trace C:\Users\Michael\Documents\poke-earthbrown-master\build\earthbrown-regression-queue\archive\intro-frame\run-007\trace --out <new folder>
+  ```
+
+  Replay from the `fireleaf-abilitycure-followup` checkout (the `hardening` scripts are git-ignored there): the 480 verdicts; the quiet, trace and smoke checks; the earlier controls; the rejection reasons; and the wild controls for each game.
+
+  ```powershell
+  rtk proxy python -I -B build\abilitycure-followup\hardening\rejudge.py <new folder>
+  ```
+
+  ```powershell
+  rtk proxy python -I -B build\abilitycure-followup\hardening\sidechecks.py <new folder>
+  ```
+
+  ```powershell
+  rtk proxy python -I -B build\abilitycure-followup\hardening\controls.py <new folder>
+  ```
+
+  ```powershell
+  rtk proxy python -I -B build\abilitycure-followup\hardening\reasons.py
+  ```
+
+  ```powershell
+  rtk proxy python -I -B tests\abilitycure\controls.py --logs C:\Users\Michael\Documents\poke-earthbrown-master\build\earthbrown-regression-queue\archive\r3\run-008\work --romdir C:\Users\Michael\Documents\poke-earthbrown-master\build\earthbrown-regression-queue\archive\fireleaf-shared\e292a9818\roms --roms pokefirered_rev1 pokefireleafdefinitive_firered --out <new folder>
+  ```
+
+  ```powershell
+  rtk proxy python -I -B tests\abilitycure\controls.py --logs C:\Users\Michael\Documents\poke-earthbrown-master\build\earthbrown-regression-queue\archive\r3\run-010\work --romdir C:\Users\Michael\Documents\poke-earthbrown-master\build\earthbrown-regression-queue\archive\fireleaf-shared\e292a9818\roms --roms pokeleafgreen_rev1 pokefireleafdefinitive_leafgreen --out <new folder>
+  ```
+
+  Limits: a wrong number that stays within its range still passes, including one that lost a digit; the trace outcome is the exception (next entry). Record kinds the summary does not use (`msg`, `rand` and the rest) are not checked. The probe has not been run in mGBA since these edits. Physical hardware, Game Link Cable, Wireless Adapter, linked battles and Pal Park remain pending.
+
+  First-menu outcome (2027-01-01). A trace that ends at the first menu must now record `end|menu|0|…`. The range check alone accepted any outcome the game can store, so a log saying the player had already run (4) passed. The syntax, length and range checks are unchanged and run first; a nonzero outcome that survives them gets one FAIL for its case and variant:
+
+  ```text
+  firered   pass-par           retail  INCOMPLETE line 1309: "end" record, field outcome: 4 at the first menu, wanted 0
+  ```
+
+  Only `probe.py`, `controls.py` and this checklist changed. The checks were offline: no ROM or stub was built, mGBA was not started and no queue job was submitted. Reviewed by Codex on 2027-01-01.
+
+  | Check | FireRed | LeafGreen |
+  | --- | --- | --- |
+  | `tests/introframe/controls.py` | 543/543 | 543/543 |
+  | Of those, outcomes 1..10 and 128..131 on retail, Definitive and `nocure` | 42/42 | 42/42 |
+  | The same controls against the `probe.py` from before this check | 500/543 | 500/543 |
+  | Ability Cure verdicts replayed, identical to the queue record | 240/240 | 240/240 |
+  | Quiet-suite and parity, `intro-frame\run-004`, output identical to `step-quiet-suite.log` | 20/20 | 20/20 |
+  | Traces, `intro-frame\run-007`, output identical to `step-trace.log` | 6/6 | 6/6 |
+  | `intro-frame\run-004` traces, rejected for records after `done\|1` | 6/6 | 6/6 |
+  | Battle smoke, `intro-frame\run-008`, identical to queue | 4/4 | 4/4 |
+
+  Each game's controls include all six saved traces passing unchanged with outcome 0, and a mixed batch with a bad outcome in every variant of both games plus one log whose out-of-range scanline is reported ahead of its outcome 4. The older boundary controls no longer treat 10, 128 or the largest outcome (131) as valid; the other boundary and oversized-field controls are unchanged. The 43 controls per game that the earlier `probe.py` fails are the 42 outcomes and that batch. The 6,031 archive files listed above hashed the same before and after.
+
+  The controls, from this checkout:
+
+  ```powershell
+  rtk proxy python -I -B tests\introframe\controls.py --quiet C:\Users\Michael\Documents\poke-earthbrown-master\build\earthbrown-regression-queue\archive\intro-frame\run-004\quiet-suite --trace C:\Users\Michael\Documents\poke-earthbrown-master\build\earthbrown-regression-queue\archive\intro-frame\run-007\trace --out <new folder>
+  ```
+
+  The 480 verdicts, then the quiet, trace and smoke checks, from the `fireleaf-abilitycure-followup` checkout:
+
+  ```powershell
+  rtk proxy python -I -B build\abilitycure-followup\hardening\rejudge.py <new folder>
+  ```
+
+  ```powershell
+  rtk proxy python -I -B build\abilitycure-followup\hardening\sidechecks.py <new folder>
+  ```
+
+  Physical hardware, Game Link Cable, Wireless Adapter, linked battles and Pal Park remain pending.
+
+  Follow-up gameplay fix, Ability Cure regression and intro timing follow-up reviewed by Codex on 2027-01-01. Physical hardware, cable and wireless link, linked battles and Pal Park remain pending.
+
 - [x] **Multi-strike contact status** — Keep a contact Ability's status from leaking to the defender after a multi-hit move. **Reviewed 2026-12-27.**
 
   Cause: Static, Flame Body, Poison Point and Effect Spore put their status in `gBattleCommunication[MOVE_EFFECT_BYTE]` with `MOVE_EFFECT_AFFECTS_USER` and run `seteffectsecondary`. `SetMoveEffect` removes the "affects user" bit but leaves the status in the byte. A single-hit move runs its own `seteffectwithchance` before the contact Ability, so nothing reads the leftover. A multi-hit move runs move end, including contact Abilities, after every hit and `seteffectwithchance` after the loop (`BattleScript_MultiHitEnd`, `BattleScript_TripleKickEnd`). A later hit overwrites the byte, but after the last hit the leftover is read with no "affects user" bit, so it targets the defender. That command rolls `Random() % 100 <= chance`, which passes 1 time in 100 even for a move with 0% chance, so the glitch is rare. The last hit need not be the move's last planned hit: if Effect Spore puts the attacker to sleep, the loop ends early with the byte still set.

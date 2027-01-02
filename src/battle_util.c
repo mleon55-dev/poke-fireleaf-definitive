@@ -1146,10 +1146,60 @@ bool8 HandleWishPerishSongOnTurnEnd(void)
 // enters with a status they cure keeps it until then. These run the same check
 // on entry. Link battles keep the retail timing so both consoles agree.
 
+// True when a Pokemon has a condition its own Ability removes; keep in step with
+// ABILITYEFFECT_IMMUNITY. AbilityBattleEffects reads two party species before it
+// looks at any Ability, which can cost a frame (and so two VBlank RNG advances)
+// at the start of a wild battle. This lets the checks below skip it.
+static bool32 HasCurableStatus(void)
+{
+    s32 i;
+
+    for (i = 0; i < gBattlersCount; i++)
+    {
+        u32 status1 = gBattleMons[i].status1;
+        u32 status2 = gBattleMons[i].status2;
+
+        switch (gBattleMons[i].ability)
+        {
+        case ABILITY_IMMUNITY:
+            if (status1 & (STATUS1_POISON | STATUS1_TOXIC_POISON | STATUS1_TOXIC_COUNTER))
+                return TRUE;
+            break;
+        case ABILITY_OWN_TEMPO:
+            if (status2 & STATUS2_CONFUSION)
+                return TRUE;
+            break;
+        case ABILITY_LIMBER:
+            if (status1 & STATUS1_PARALYSIS)
+                return TRUE;
+            break;
+        case ABILITY_INSOMNIA:
+        case ABILITY_VITAL_SPIRIT:
+            if (status1 & STATUS1_SLEEP)
+                return TRUE;
+            break;
+        case ABILITY_WATER_VEIL:
+            if (status1 & STATUS1_BURN)
+                return TRUE;
+            break;
+        case ABILITY_MAGMA_ARMOR:
+            if (status1 & STATUS1_FREEZE)
+                return TRUE;
+            break;
+        case ABILITY_OBLIVIOUS:
+            if (status2 & STATUS2_INFATUATION)
+                return TRUE;
+            break;
+        }
+    }
+    return FALSE;
+}
+
 // For a battle script command: the cure script returns to the current command.
 bool32 TryCureStatusInScript(void)
 {
     return !(gBattleTypeFlags & BATTLE_TYPE_LINK)
+        && HasCurableStatus()
         && AbilityBattleEffects(ABILITYEFFECT_IMMUNITY, 0, 0, 0, 0);
 }
 
